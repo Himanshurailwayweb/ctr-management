@@ -16,13 +16,14 @@
 
   <link
     rel="stylesheet"
-    href="css/ctr.css"
+    href="css/ctr.css?v=ctr-v7.1"
   >
 
+  <link rel="stylesheet" href="css/desk.css?v=ctr-clean-ui3">
 </head>
 
 
-<body>
+<body class="cd-mode">
 
 
   <div class="app">
@@ -56,7 +57,7 @@
           <div>
 
             <span class="hero-label">
-              STATION CTR DRAWING
+              CTR Editor V7
             </span>
 
             <h2>
@@ -166,6 +167,8 @@
              QUICK NAVIGATION
         ================================================== -->
 
+        <section id="ctrDesk" class="cd" aria-label="Station drawing" hidden></section>
+        <dialog class="cd" id="deskForm"></dialog>
         <section class="quick-navigation">
 
 
@@ -355,12 +358,10 @@
           <div>
 
             <span>
-              CTR DRAFT
+              
             </span>
 
-            <strong>
-              Station Drawing Data
-            </strong>
+
 
             <small id="draftSaveStatus">
               Ready
@@ -373,7 +374,7 @@
 
              <button
                 type="button"
-                id="submitForApproval"
+                id="submitForApproval" style="display:none"
                 class="secondary-action"
                 data-station-edit-control
 >
@@ -770,14 +771,14 @@
     src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
   ></script>
 
-  <script src="js/supabase-config.js"></script>
+  <script src="js/supabase-config.js?v=ctr-v7.1"></script>
 
 
   <!-- AUTH -->
 
-  <script src="js/auth-guard.js"></script>
+  <script src="js/auth-guard.js?v=ctr-v7.1"></script>
 
-  <script src="js/role-access.js"></script>
+  <script src="js/role-access.js?v=ctr-v7.1"></script>
 
 
   <!-- =====================================================
@@ -786,7 +787,7 @@
        ISKO MOVE MAT KARNA
   ====================================================== -->
 
-  <script src="js/railway-shell.js"></script>
+  <script src="js/railway-shell.js?v=ctr-v7.1"></script>
 
 
   <!-- =====================================================
@@ -795,71 +796,24 @@
        station-context.js MUST load before station.js
   ====================================================== -->
 
-  <script src="js/station-context.js"></script>
+  <script src="js/station-context.js?v=ctr-a3-1"></script>
 
-  <script src="js/station.js"></script>
-
-
-  <!-- =====================================================
-       GENERIC DRAWING ENGINE
-  ====================================================== -->
-
-  <script src="js/ctr-drawing-engine.js"></script>
-
-  <script src="js/ctr-sheet-renderer.js"></script>
-
-
-  <!-- =====================================================
-       STATION SVG DRAWING
-  ====================================================== -->
-
-  <script src="js/station-svg-view.js"></script>
-
-  <script src="js/station-connections.js"></script>
-
-
-  <!-- =====================================================
-       LOCATION BOX SVG DRAWING
-  ====================================================== -->
-
-  <script src="js/location-svg-view.js"></script>
-
-  <script src="js/location-connections.js"></script>
-
-  <script src="js/location-create-controls.js"></script>
-
-
-  <!-- =====================================================
-       SVG DIRECT PROPERTIES EDITOR
-  ====================================================== -->
-
-  <script src="js/drawing-properties.js"></script>
-
-
-  <!-- =====================================================
-       SINGLE DRAWING WORKSPACE
-  ====================================================== -->
-
-  <script src="js/drawing-workspace.js"></script>
-
-
-  <!-- =====================================================
-       EXISTING DRAWING / GRID / WORKFLOW SYSTEMS
-  ====================================================== -->
-
-  <script src="js/drawing-ui.js"></script>
-
-  <script src="js/drawing-grid-controls.js"></script>
-
-  <script src="js/baseline-submit.js"></script>
+  <script src="js/station.js?v=ctr-a3-1"></script>
+  <script src="js/baseline-submit.js?v=save2"></script>
 
   <script
   src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"
 ></script>
 
-<script src="js/ctr-pdf-generator.js"></script>
+<script src="js/ctr-pdf-generator.js?v=ctr-clean-ui3"></script>
 
 
+
+<script src="js/ctr-sheets.js?v=clean1"></script>
+<script src="js/ctr-scan.js?v=ctr-v7.1"></script>
+<script src="js/ctr-recognise.js?v=ctr-v7.1"></script>
+<script src="js/ctr-generator.js?v=ctr-v7.1"></script>
+<script src="js/ctr-desk.js?v=ctr-clean-ui3"></script>
 </body>
 
 </html>

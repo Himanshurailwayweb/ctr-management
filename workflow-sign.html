@@ -1038,7 +1038,7 @@
       <section class="signing-page">
 
 
-        <div class="signing-breadcrumb">
+        <div class="signing-breadcrumb" id="workflowBreadcrumb">
 
           CTR Management /
           Pending Approvals /
@@ -1052,17 +1052,17 @@
 
           <div>
 
-            <span class="hero-tag">
+            <span class="hero-tag" id="workflowTag">
               CTR DIGITAL SIGNING
             </span>
 
 
-            <h2>
+            <h2 id="workflowHeading">
               Digital Signing
             </h2>
 
 
-            <p>
+            <p id="workflowHint">
 
               Review the current CTR PDF,
               apply your authorized DSC and
@@ -1405,7 +1405,7 @@
 
                 <details
                   class="manual-fallback"
-                  id="manualFallback"
+                  id="manualFallback" hidden
                 >
 
 
@@ -1522,7 +1522,7 @@
                   ACTION
                 </span>
 
-                <h3>
+                <h3 id="workflowActionTitle">
                   Submit CTR
                 </h3>
 
@@ -1532,6 +1532,11 @@
               <div class="signing-panel-body">
 
 
+                <div id="preparerPanel" hidden>
+                  <p id="preparerRecipient" hidden></p>
+                  <p id="preparerText"></p>
+                  <button class="primary-signing-action" type="button" id="forwardInitial" disabled>Forward to first reviewer</button>
+                </div>
                 <div class="signing-form-field">
 
                   <label for="signingRemarks">
@@ -1617,9 +1622,10 @@
 
   <script src="js/embridge-adapter.js"></script>
 
-  <script src="js/workflow-sign.js"></script>
+  <script src="js/ctr-deployment.js?v=ctr-v7-forward-1"></script>
+  <script src="js/workflow-sign.js?v=v7-check1"></script>
 
-  <script src="js/ctr-pdf-generator.js"></script>
+  
 
 
 </body>
