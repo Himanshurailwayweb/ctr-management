@@ -1,2712 +1,3931 @@
 /* =========================================================
    CTR MANAGEMENT SYSTEM
-   HISTORY / AUDIT TRAIL
+   HISTORY
+
+   FLOW
+   ---------------------------------------------------------
+   DIVISION -> STATION -> VERSION / ALTERATION HISTORY
+
+   APPROVED VERSION ACTIONS
+   ---------------------------------------------------------
+   - View CTR drawing snapshot
+   - Open Final DSC-Signed PDF
+   - Download Final DSC-Signed PDF
+
+   FINAL PDF RESOLUTION PRIORITY
+   ---------------------------------------------------------
+   1. ctr_workflows.final_document_id
+      -> ctr_workflow_documents.storage_path
+   2. Legacy fallback:
+      ctr_workflow_actions.signed_document_path
+   3. Compatibility fallback:
+      ctr_versions.pdf_path only when digitally_signed = true
 ========================================================= */
 
+(() => {
+  "use strict";
 
-/* =========================================================
-   PAGE STATE
-========================================================= */
+  const STORAGE_BUCKET = "ctr-workflow-documents";
+  const SIGNED_URL_LIFETIME_SECONDS = 120;
 
-const historyState = {
+  const state = {
+    divisions: [],
+    stations: [],
+    versions: [],
+    alterations: [],
+    finalPdfByVersion: new Map(),
+    currentLevel: "DIVISIONS",
+    selectedDivision: null,
+    selectedStation: null
+  };
 
-  stations: new Map(),
+  const el = (id) => document.getElementById(id);
 
-  alterations: [],
+  const historyStatus = el("historyStatus");
+  const historyPageTitle = el("historyPageTitle");
+  const historyPageDescription = el("historyPageDescription");
+  const historyNavigation = el("historyNavigation");
+  const historyBackButton = el("historyBackButton");
+  const historyCurrentSelection = el("historyCurrentSelection");
+  const historySearchToolbar = el("historySearchToolbar");
+  const historySearch = el("historySearch");
+  const historySearchLabel = el("historySearchLabel");
+  const historyCountLabel = el("historyCountLabel");
+  const historyRecordCount = el("historyRecordCount");
 
-  approvals: [],
+  const historyDivisionSection = el("historyDivisionSection");
+  const historyDivisionList = el("historyDivisionList");
+  const historyDivisionEmpty = el("historyDivisionEmpty");
 
-  versions: [],
+  const historyStationSection = el("historyStationSection");
+  const historyDivisionHeading = el("historyDivisionHeading");
+  const historyStationList = el("historyStationList");
+  const historyStationEmpty = el("historyStationEmpty");
 
-  auditLogs: [],
+  const historyDetailSection = el("historyDetailSection");
+  const selectedStationName = el("selectedStationName");
+  const selectedStationMeta = el("selectedStationMeta");
+  const selectedStationStatus = el("selectedStationStatus");
+  const selectedStationCode = el("selectedStationCode");
+  const historyVersionCount = el("historyVersionCount");
+  const historyAlterationCount = el("historyAlterationCount");
+  const historyLatestVersion = el("historyLatestVersion");
+  const historyVersionList = el("historyVersionList");
+  const historyVersionEmpty = el("historyVersionEmpty");
+  const historyAlterationList = el("historyAlterationList");
+  const historyAlterationEmpty = el("historyAlterationEmpty");
 
-  currentCategory: "AUDIT",
-
-  currentRecords: []
-
-};
-
-
-/* =========================================================
-   PAGE START
-========================================================= */
-
-/* =========================================================
-   PAGE START
-
-   Wait until authentication + role access are fully loaded.
-   This prevents history queries from running as an
-   unauthenticated / partially initialized session.
-========================================================= */
-
-let historyPageStarted = false;
-
-
-async function startHistoryPage() {
-
-  if (historyPageStarted) {
-    return;
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
   }
 
+  function formatDate(value) {
+    if (!value) return "—";
 
-  /*
-     role-access.js sets ctrAccess.ready = true
-     after the authenticated user and roles are loaded.
-  */
+    const date = new Date(value);
 
-  if (
-    !window.ctrAccess ||
-    !window.ctrAccess.ready
+    if (
+      Number.isNaN(
+        date.getTime()
+      )
+    ) {
+      return "—";
+    }
+
+    return date.toLocaleString(
+      "en-IN",
+      {
+        day:
+          "2-digit",
+
+        month:
+          "short",
+
+        year:
+          "numeric",
+
+        hour:
+          "2-digit",
+
+        minute:
+          "2-digit"
+      }
+    );
+  }
+
+  function ctrStatusLabel(
+    status
   ) {
 
-    return;
+    const labels = {
+
+      INITIAL_SETUP:
+        "Initial Setup",
+
+      DRAFT:
+        "Draft",
+
+      PREPARATION:
+        "Preparation",
+
+      BASELINE_APPROVED:
+        "Baseline Approved",
+
+      UNDER_ALTERATION:
+        "Under Alteration",
+
+      UNDER_REVIEW:
+        "Under Review",
+
+      UNDER_APPROVAL:
+        "Under Approval",
+
+      IN_PROGRESS:
+        "In Progress",
+
+      APPROVED:
+        "Approved",
+
+      FINAL_APPROVED:
+        "Approved",
+
+      SUPERSEDED:
+        "Superseded",
+
+      ARCHIVED:
+        "Archived"
+
+    };
+
+    return (
+      labels[status] ||
+      status ||
+      "Unknown"
+    );
   }
 
+  function alterationStatusLabel(
+    status
+  ) {
 
-  historyPageStarted = true;
+    const labels = {
 
+      DRAFT:
+        "Draft",
 
-  await initializeHistoryPage();
+      SUBMITTED:
+        "Submitted",
 
-}
+      UNDER_REVIEW:
+        "Under Review",
 
+      UNDER_APPROVAL:
+        "Under Approval",
 
-/* =========================================================
-   ROLE ACCESS READY
-========================================================= */
+      IN_PROGRESS:
+        "In Progress",
 
-window.addEventListener(
-  "ctr-access-ready",
-  function () {
+      APPROVED:
+        "Approved",
 
-    startHistoryPage();
+      FINALIZED:
+        "Finalized",
 
+      FINAL_APPROVED:
+        "Final Approved",
+
+      RETURNED:
+        "Returned",
+
+      RETURNED_FOR_CORRECTION:
+        "Returned for Correction",
+
+      REJECTED:
+        "Rejected",
+
+      WITHDRAWN:
+        "Withdrawn",
+
+      COMPLETED:
+        "Completed"
+
+    };
+
+    return (
+      labels[status] ||
+      status ||
+      "Unknown"
+    );
   }
-);
 
+  function alterationTypeLabel(
+    type
+  ) {
 
-/* =========================================================
-   DOM READY
+    const labels = {
 
-   Covers the case where role-access.js finished before
-   history.js attached the event listener.
-========================================================= */
+      MODIFICATION:
+        "Modification",
 
-if (
-  document.readyState ===
-  "loading"
-) {
+      CORRECTION:
+        "Correction",
 
-  document.addEventListener(
-    "DOMContentLoaded",
-    function () {
+      ADDITION:
+        "Addition",
 
-      startHistoryPage();
+      DELETION:
+        "Deletion"
 
+    };
+
+    return (
+      labels[type] ||
+      type ||
+      "Alteration"
+    );
+  }
+
+  function versionSourceLabel(
+    type
+  ) {
+
+    const labels = {
+
+      INITIAL:
+        "Initial CTR",
+
+      INITIAL_CTR:
+        "Initial CTR",
+
+      BASELINE:
+        "Initial CTR",
+
+      ALTERATION:
+        "CTR Alteration",
+
+      MODIFICATION:
+        "CTR Alteration",
+
+      CORRECTION:
+        "CTR Correction"
+
+    };
+
+    return (
+      labels[type] ||
+      type ||
+      "CTR Version"
+    );
+  }
+
+  function isApprovedVersion(
+    version
+  ) {
+
+    return [
+
+      "BASELINE_APPROVED",
+
+      "APPROVED",
+
+      "FINAL_APPROVED",
+
+      "SUPERSEDED",
+
+      "ARCHIVED"
+
+    ].includes(
+      version?.status
+    );
+  }
+
+  function setStatus(
+    message,
+    type = "normal"
+  ) {
+
+    if (
+      !historyStatus
+    ) {
+      return;
     }
-  );
 
-}
+    historyStatus.textContent =
+      message;
 
-else {
-
-  startHistoryPage();
-
-}
-
-
-/* =========================================================
-   SAFE FALLBACK
-
-   Does not bypass authentication.
-   It only checks again whether ctrAccess is ready.
-========================================================= */
-
-setTimeout(
-  startHistoryPage,
-  500
-);
-
-setTimeout(
-  startHistoryPage,
-  1200
-);
-
-/* =========================================================
-   INITIALIZE HISTORY PAGE
-========================================================= */
-
-async function initializeHistoryPage() {
-
-  setHistoryStatus(
-    "● Loading History..."
-  );
-
-
-  try {
-
-    await loadHistoryData();
-
-    prepareHistoryControls();
-
-    updateHistoryCategoryCards();
-
-    /*
-       Default page view:
-       complete audit trail.
-    */
-
-    showAuditTrail();
-
+    historyStatus.style.color =
+      type === "error"
+        ? "#ffd4d4"
+        : "";
   }
 
-  catch (error) {
+  async function waitForSupabaseClient() {
 
-    console.error(
-      "CTR History initialization error:",
-      error
-    );
-
-
-    setHistoryStatus(
-      "● Unable to Load History",
-      "error"
-    );
-
-
-    renderHistoryError(
-      error.message ||
-      "History records could not be loaded."
-    );
-
-  }
-
-}
-
-
-/* =========================================================
-   LOAD COMPLETE HISTORY DATA
-========================================================= */
-
-async function loadHistoryData() {
-
-  /*
-     Each query is kept separate intentionally.
-
-     RLS remains responsible for deciding which records
-     the currently logged-in user may read.
-  */
-
-
-  const results =
-    await Promise.allSettled([
-
-      loadStations(),
-
-      loadAlterations(),
-
-      loadApprovalRecords(),
-
-      loadCtrVersions(),
-
-      loadAuditLogs()
-
-    ]);
-
-
-  let successCount = 0;
-
-
-  results.forEach(
-    function (result) {
+    for (
+      let i = 0;
+      i < 120;
+      i++
+    ) {
 
       if (
-        result.status ===
-        "fulfilled"
+        typeof supabaseClient !==
+          "undefined" &&
+        supabaseClient
       ) {
 
-        successCount++;
+        return supabaseClient;
+      }
 
+      await new Promise(
+        (resolve) =>
+          setTimeout(
+            resolve,
+            50
+          )
+      );
+    }
+
+    return null;
+  }
+
+  /* =========================================================
+     LOAD HISTORY DATA
+  ========================================================= */
+
+  async function loadHistoryData() {
+
+    const client =
+      await waitForSupabaseClient();
+
+    if (
+      !client
+    ) {
+
+      throw new Error(
+        "Supabase connection is unavailable."
+      );
+    }
+
+    const [
+      divisionsResult,
+      stationsResult,
+      versionsResult,
+      alterationsResult
+    ] =
+      await Promise.all([
+
+        client
+          .from(
+            "divisions"
+          )
+          .select(`
+            id,
+            division_name,
+            division_code,
+            zone_name,
+            display_order,
+            is_active,
+            created_at,
+            updated_at
+          `)
+          .order(
+            "display_order",
+            {
+              ascending: true
+            }
+          )
+          .order(
+            "division_name",
+            {
+              ascending: true
+            }
+          ),
+
+        client
+          .from(
+            "stations"
+          )
+          .select(`
+            id,
+            station_name,
+            station_code,
+            sectional_incharge_designation,
+            division_id,
+            division,
+            ctr_status,
+            current_version,
+            is_active,
+            created_at,
+            updated_at
+          `)
+          .order(
+            "station_name",
+            {
+              ascending: true
+            }
+          ),
+
+        client
+          .from(
+            "ctr_versions"
+          )
+          .select(`
+            id,
+            station_id,
+            version_number,
+            version_label,
+            source_type,
+            status,
+            previous_version_id,
+            pdf_path,
+            digitally_signed,
+            signed_by,
+            signed_at,
+            finalized_at,
+            created_at
+          `)
+          .order(
+            "version_number",
+            {
+              ascending: true
+            }
+          ),
+
+        client
+          .from(
+            "alterations"
+          )
+          .select(`
+            id,
+            station_id,
+            base_version_id,
+            alteration_number,
+            alteration_type,
+            title,
+            reason,
+            change_summary,
+            status,
+            created_by,
+            submitted_by,
+            submitted_at,
+            finalized_version_id,
+            created_at,
+            updated_at
+          `)
+          .order(
+            "created_at",
+            {
+              ascending: true
+            }
+          )
+
+      ]);
+
+    if (
+      divisionsResult.error
+    ) {
+
+      throw divisionsResult.error;
+    }
+
+    if (
+      stationsResult.error
+    ) {
+
+      throw stationsResult.error;
+    }
+
+    if (
+      versionsResult.error
+    ) {
+
+      throw versionsResult.error;
+    }
+
+    if (
+      alterationsResult.error
+    ) {
+
+      throw alterationsResult.error;
+    }
+
+    state.divisions =
+      divisionsResult.data ||
+      [];
+
+    state.stations =
+      stationsResult.data ||
+      [];
+
+    state.versions =
+      versionsResult.data ||
+      [];
+
+    state.alterations =
+      alterationsResult.data ||
+      [];
+
+    await loadFinalPdfMap(
+      client
+    );
+  }
+
+  /* =========================================================
+     FINAL SIGNED PDF MAP
+  ========================================================= */
+
+  async function loadFinalPdfMap(
+    client
+  ) {
+
+    state
+      .finalPdfByVersion
+      .clear();
+
+    let closedWorkflows =
+      [];
+
+    /* =====================================================
+       PRIMARY SOURCE
+
+       ctr_workflows.final_document_id
+          ↓
+       ctr_workflow_documents.storage_path
+    ===================================================== */
+
+    try {
+
+      const workflowsResult =
+        await client
+          .from(
+            "ctr_workflows"
+          )
+          .select(`
+            id,
+            station_id,
+            final_version_id,
+            final_document_id,
+            workflow_status,
+            is_closed
+          `)
+          .not(
+            "final_version_id",
+            "is",
+            null
+          )
+          .eq(
+            "is_closed",
+            true
+          );
+
+      if (
+        workflowsResult.error
+      ) {
+
+        throw workflowsResult.error;
+      }
+
+      closedWorkflows =
+        workflowsResult.data ||
+        [];
+
+      const documentIds = [
+
+        ...new Set(
+
+          closedWorkflows
+            .map(
+              (workflow) =>
+                workflow
+                  .final_document_id
+            )
+            .filter(
+              Boolean
+            )
+
+        )
+
+      ];
+
+      if (
+        documentIds.length >
+        0
+      ) {
+
+        const documentsResult =
+          await client
+            .from(
+              "ctr_workflow_documents"
+            )
+            .select(`
+              id,
+              workflow_id,
+              storage_path,
+              document_type,
+              is_final,
+              signed_at,
+              created_at
+            `)
+            .in(
+              "id",
+              documentIds
+            );
+
+        if (
+          documentsResult.error
+        ) {
+
+          throw documentsResult.error;
+        }
+
+        const documentById =
+          new Map(
+
+            (
+              documentsResult.data ||
+              []
+            ).map(
+              (
+                documentRecord
+              ) => [
+
+                documentRecord.id,
+
+                documentRecord
+
+              ]
+            )
+
+          );
+
+        closedWorkflows.forEach(
+          (
+            workflow
+          ) => {
+
+            if (
+              !workflow
+                .final_version_id ||
+              !workflow
+                .final_document_id
+            ) {
+
+              return;
+            }
+
+            const documentRecord =
+              documentById.get(
+                workflow
+                  .final_document_id
+              );
+
+            if (
+              !documentRecord
+                ?.storage_path
+            ) {
+
+              return;
+            }
+
+            state
+              .finalPdfByVersion
+              .set(
+
+                workflow
+                  .final_version_id,
+
+                documentRecord
+                  .storage_path
+
+              );
+          }
+        );
+      }
+    }
+
+    catch (
+      error
+    ) {
+
+      console.warn(
+        "Primary final PDF resolution failed:",
+        error
+      );
+    }
+
+    /* =====================================================
+       LEGACY FALLBACK
+
+       ctr_workflow_actions.signed_document_path
+    ===================================================== */
+
+    try {
+
+      const unresolvedWorkflows =
+        closedWorkflows.filter(
+          (
+            workflow
+          ) =>
+
+            workflow
+              .final_version_id &&
+
+            !state
+              .finalPdfByVersion
+              .has(
+                workflow
+                  .final_version_id
+              )
+
+        );
+
+      const workflowIds =
+        unresolvedWorkflows
+          .map(
+            (
+              workflow
+            ) =>
+              workflow.id
+          )
+          .filter(
+            Boolean
+          );
+
+      if (
+        workflowIds.length >
+        0
+      ) {
+
+        const actionsResult =
+          await client
+            .from(
+              "ctr_workflow_actions"
+            )
+            .select(`
+              id,
+              workflow_id,
+              signature_recorded,
+              signed_document_path,
+              signed_at,
+              created_at
+            `)
+            .in(
+              "workflow_id",
+              workflowIds
+            )
+            .eq(
+              "signature_recorded",
+              true
+            )
+            .not(
+              "signed_document_path",
+              "is",
+              null
+            );
+
+        if (
+          actionsResult.error
+        ) {
+
+          throw actionsResult.error;
+        }
+
+        const latestPathByWorkflow =
+          new Map();
+
+        (
+          actionsResult.data ||
+          []
+        )
+          .filter(
+            (
+              action
+            ) =>
+              Boolean(
+                action
+                  .signed_document_path
+              )
+          )
+          .sort(
+            (
+              a,
+              b
+            ) => {
+
+              const aTime =
+                new Date(
+                  a.signed_at ||
+                  a.created_at ||
+                  0
+                ).getTime();
+
+              const bTime =
+                new Date(
+                  b.signed_at ||
+                  b.created_at ||
+                  0
+                ).getTime();
+
+              return (
+                bTime -
+                aTime
+              );
+            }
+          )
+          .forEach(
+            (
+              action
+            ) => {
+
+              if (
+                !latestPathByWorkflow
+                  .has(
+                    action
+                      .workflow_id
+                  )
+              ) {
+
+                latestPathByWorkflow
+                  .set(
+
+                    action
+                      .workflow_id,
+
+                    action
+                      .signed_document_path
+
+                  );
+              }
+            }
+          );
+
+        unresolvedWorkflows
+          .forEach(
+            (
+              workflow
+            ) => {
+
+              const path =
+                latestPathByWorkflow
+                  .get(
+                    workflow.id
+                  );
+
+              if (
+                !path
+              ) {
+                return;
+              }
+
+              state
+                .finalPdfByVersion
+                .set(
+
+                  workflow
+                    .final_version_id,
+
+                  path
+
+                );
+            }
+          );
+      }
+    }
+
+    catch (
+      error
+    ) {
+
+      console.warn(
+        "Legacy final PDF resolution failed:",
+        error
+      );
+    }
+
+    /* =====================================================
+       COMPATIBILITY FALLBACK
+
+       ctr_versions.pdf_path only when record itself
+       is marked digitally signed.
+    ===================================================== */
+
+    state
+      .versions
+      .forEach(
+        (
+          version
+        ) => {
+
+          if (
+            !version?.id ||
+            state
+              .finalPdfByVersion
+              .has(
+                version.id
+              )
+          ) {
+
+            return;
+          }
+
+          if (
+            version
+              .digitally_signed ===
+                true &&
+            version
+              .pdf_path
+          ) {
+
+            state
+              .finalPdfByVersion
+              .set(
+
+                version.id,
+
+                version
+                  .pdf_path
+
+              );
+          }
+        }
+      );
+  }
+
+  function getFinalPdfPath(
+    version
+  ) {
+
+    if (
+      !version?.id
+    ) {
+
+      return null;
+    }
+
+    return (
+      state
+        .finalPdfByVersion
+        .get(
+          version.id
+        ) ||
+      null
+    );
+  }
+
+  /* =========================================================
+     DATA HELPERS
+  ========================================================= */
+
+  function getDivisionStations(
+    division
+  ) {
+
+    if (
+      !division
+    ) {
+
+      return [];
+    }
+
+    return state
+      .stations
+      .filter(
+        (
+          station
+        ) => {
+
+          if (
+            station
+              .division_id
+          ) {
+
+            return (
+              station
+                .division_id ===
+              division.id
+            );
+          }
+
+          return (
+            station.division &&
+            station.division ===
+              division
+                .division_name
+          );
+        }
+      )
+      .sort(
+        (
+          a,
+          b
+        ) =>
+
+          String(
+            a.station_name ||
+            ""
+          ).localeCompare(
+            String(
+              b.station_name ||
+              ""
+            )
+          )
+
+      );
+  }
+
+  function getStationVersions(
+    stationId
+  ) {
+
+    return state
+      .versions
+      .filter(
+        (
+          version
+        ) =>
+
+          version
+            .station_id ===
+          stationId
+
+      )
+      .sort(
+        (
+          a,
+          b
+        ) =>
+
+          Number(
+            a.version_number ||
+            0
+          ) -
+
+          Number(
+            b.version_number ||
+            0
+          )
+
+      );
+  }
+
+  function alterationSequence(
+    alteration
+  ) {
+
+    const value =
+      alteration
+        ?.alteration_number;
+
+    if (
+      value === null ||
+      value === undefined
+    ) {
+
+      return 0;
+    }
+
+    const numeric =
+      Number(
+        value
+      );
+
+    if (
+      Number.isFinite(
+        numeric
+      )
+    ) {
+
+      return numeric;
+    }
+
+    const match =
+      String(
+        value
+      ).match(
+        /\d+/
+      );
+
+    return (
+      match
+
+        ? Number(
+            match[0]
+          )
+
+        : 0
+    );
+  }
+
+  function getStationAlterations(
+    stationId
+  ) {
+
+    return state
+      .alterations
+      .filter(
+        (
+          alteration
+        ) =>
+
+          alteration
+            .station_id ===
+          stationId
+
+      )
+      .sort(
+        (
+          a,
+          b
+        ) => {
+
+          const aSequence =
+            alterationSequence(
+              a
+            );
+
+          const bSequence =
+            alterationSequence(
+              b
+            );
+
+          if (
+            aSequence !==
+            bSequence
+          ) {
+
+            return (
+              aSequence -
+              bSequence
+            );
+          }
+
+          return (
+
+            new Date(
+              a.created_at ||
+              0
+            ).getTime() -
+
+            new Date(
+              b.created_at ||
+              0
+            ).getTime()
+
+          );
+        }
+      );
+  }
+
+  function getDivisionVersionCount(
+    division
+  ) {
+
+    const stationIds =
+      new Set(
+
+        getDivisionStations(
+          division
+        ).map(
+          (
+            station
+          ) =>
+            station.id
+        )
+
+      );
+
+    return state
+      .versions
+      .filter(
+        (
+          version
+        ) =>
+
+          stationIds.has(
+            version
+              .station_id
+          )
+
+      )
+      .length;
+  }
+
+  function getDivisionAlterationCount(
+    division
+  ) {
+
+    const stationIds =
+      new Set(
+
+        getDivisionStations(
+          division
+        ).map(
+          (
+            station
+          ) =>
+            station.id
+        )
+
+      );
+
+    return state
+      .alterations
+      .filter(
+        (
+          alteration
+        ) =>
+
+          stationIds.has(
+            alteration
+              .station_id
+          )
+
+      )
+      .length;
+  }
+
+  /* =========================================================
+     SEARCH
+  ========================================================= */
+
+  function configureDivisionSearch() {
+
+    if (
+      historySearchLabel
+    ) {
+
+      historySearchLabel
+        .textContent =
+        "Search Division";
+    }
+
+    if (
+      historyCountLabel
+    ) {
+
+      historyCountLabel
+        .textContent =
+        "Divisions";
+    }
+
+    if (
+      historySearch
+    ) {
+
+      historySearch
+        .placeholder =
+        "Search division name or code...";
+
+      historySearch
+        .value =
+        "";
+    }
+  }
+
+  function configureStationSearch() {
+
+    if (
+      historySearchLabel
+    ) {
+
+      historySearchLabel
+        .textContent =
+        "Search Station";
+    }
+
+    if (
+      historyCountLabel
+    ) {
+
+      historyCountLabel
+        .textContent =
+        "Stations";
+    }
+
+    if (
+      historySearch
+    ) {
+
+      historySearch
+        .placeholder =
+        "Search station name or code...";
+
+      historySearch
+        .value =
+        "";
+    }
+  }
+
+  /* =========================================================
+     DIVISION LEVEL
+  ========================================================= */
+
+  function showDivisionLevel() {
+
+    state.currentLevel =
+      "DIVISIONS";
+
+    state.selectedDivision =
+      null;
+
+    state.selectedStation =
+      null;
+
+    if (
+      historyDivisionSection
+    ) {
+
+      historyDivisionSection
+        .style
+        .display =
+        "block";
+    }
+
+    if (
+      historyStationSection
+    ) {
+
+      historyStationSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyDetailSection
+    ) {
+
+      historyDetailSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyNavigation
+    ) {
+
+      historyNavigation
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historySearchToolbar
+    ) {
+
+      historySearchToolbar
+        .style
+        .display =
+        "flex";
+    }
+
+    if (
+      historyPageTitle
+    ) {
+
+      historyPageTitle
+        .textContent =
+        "CTR History";
+    }
+
+    if (
+      historyPageDescription
+    ) {
+
+      historyPageDescription
+        .textContent =
+        "Select a division to view station-wise CTR history.";
+    }
+
+    configureDivisionSearch();
+
+    clearHistoryUrl();
+
+    renderDivisions();
+  }
+
+  function renderDivisions() {
+
+    if (
+      !historyDivisionList
+    ) {
+
+      return;
+    }
+
+    const search =
+      String(
+        historySearch
+          ?.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+    const divisions =
+      state
+        .divisions
+        .filter(
+          (
+            division
+          ) => {
+
+            const searchable =
+              `
+                ${division.division_name || ""}
+                ${division.division_code || ""}
+                ${division.zone_name || ""}
+              `
+                .toLowerCase();
+
+            return searchable
+              .includes(
+                search
+              );
+          }
+        );
+
+    historyDivisionList
+      .innerHTML =
+      "";
+
+    if (
+      historyRecordCount
+    ) {
+
+      historyRecordCount
+        .textContent =
+        String(
+          divisions.length
+        );
+    }
+
+    if (
+      divisions.length ===
+      0
+    ) {
+
+      if (
+        historyDivisionEmpty
+      ) {
+
+        historyDivisionEmpty
+          .style
+          .display =
+          "block";
+      }
+
+      return;
+    }
+
+    if (
+      historyDivisionEmpty
+    ) {
+
+      historyDivisionEmpty
+        .style
+        .display =
+        "none";
+    }
+
+    divisions.forEach(
+      (
+        division
+      ) => {
+
+        const stations =
+          getDivisionStations(
+            division
+          );
+
+        const versionCount =
+          getDivisionVersionCount(
+            division
+          );
+
+        const alterationCount =
+          getDivisionAlterationCount(
+            division
+          );
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+        card.className =
+          "station-management-card";
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                DIVISION
+              </span>
+
+              <h3>
+                ${escapeHtml(
+                  division
+                    .division_name ||
+                  "Unnamed Division"
+                )}
+              </h3>
+
+            </div>
+
+            <span class="station-status-badge">
+
+              ${
+                division
+                  .is_active ===
+                false
+
+                  ? "ARCHIVED"
+
+                  : "ACTIVE"
+              }
+
+            </span>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Division Code
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  division
+                    .division_code ||
+                  "—"
+                )}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Railway Zone
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  division
+                    .zone_name ||
+                  "—"
+                )}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Stations
+              </span>
+
+              <strong>
+                ${stations.length}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                CTR Versions
+              </span>
+
+              <strong>
+                ${versionCount}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Alterations
+              </span>
+
+              <strong>
+                ${alterationCount}
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          <div class="station-card-actions">
+
+            <button
+              type="button"
+              class="primary-action"
+              data-open-division="${escapeHtml(
+                division.id
+              )}"
+            >
+              Open Division
+            </button>
+
+          </div>
+
+        `;
+
+        historyDivisionList
+          .appendChild(
+            card
+          );
+      }
+    );
+
+    historyDivisionList
+      .querySelectorAll(
+        "[data-open-division]"
+      )
+      .forEach(
+        (
+          button
+        ) => {
+
+          button
+            .addEventListener(
+              "click",
+              () => {
+
+                openDivision(
+                  button
+                    .dataset
+                    .openDivision
+                );
+              }
+            );
+        }
+      );
+  }
+
+  function openDivision(
+    divisionId
+  ) {
+
+    const division =
+      state
+        .divisions
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            divisionId
+
+        );
+
+    if (
+      !division
+    ) {
+
+      return;
+    }
+
+    state.currentLevel =
+      "STATIONS";
+
+    state.selectedDivision =
+      division;
+
+    state.selectedStation =
+      null;
+
+    if (
+      historyDivisionSection
+    ) {
+
+      historyDivisionSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyStationSection
+    ) {
+
+      historyStationSection
+        .style
+        .display =
+        "block";
+    }
+
+    if (
+      historyDetailSection
+    ) {
+
+      historyDetailSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyNavigation
+    ) {
+
+      historyNavigation
+        .style
+        .display =
+        "flex";
+    }
+
+    if (
+      historySearchToolbar
+    ) {
+
+      historySearchToolbar
+        .style
+        .display =
+        "flex";
+    }
+
+    if (
+      historyCurrentSelection
+    ) {
+
+      historyCurrentSelection
+        .textContent =
+        division
+          .division_name ||
+        "Division";
+    }
+
+    if (
+      historyDivisionHeading
+    ) {
+
+      historyDivisionHeading
+        .textContent =
+        `${
+          division
+            .division_name ||
+          "Division"
+        } Stations`;
+    }
+
+    if (
+      historyPageTitle
+    ) {
+
+      historyPageTitle
+        .textContent =
+        division
+          .division_name ||
+        "Division History";
+    }
+
+    if (
+      historyPageDescription
+    ) {
+
+      historyPageDescription
+        .textContent =
+        "Select a station to view its CTR version and alteration history.";
+    }
+
+    configureStationSearch();
+
+    setHistoryUrl(
+      division.id,
+      null
+    );
+
+    renderStations();
+  }
+
+  /* =========================================================
+     STATIONS
+  ========================================================= */
+
+  function renderStations() {
+
+    if (
+      !state
+        .selectedDivision ||
+      !historyStationList
+    ) {
+
+      return;
+    }
+
+    const search =
+      String(
+        historySearch
+          ?.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+    const stations =
+      getDivisionStations(
+        state
+          .selectedDivision
+      )
+        .filter(
+          (
+            station
+          ) => {
+
+            const searchable =
+              `
+                ${station.station_name || ""}
+                ${station.station_code || ""}
+                ${station.sectional_incharge_designation || ""}
+              `
+                .toLowerCase();
+
+            return searchable
+              .includes(
+                search
+              );
+          }
+        );
+
+    historyStationList
+      .innerHTML =
+      "";
+
+    if (
+      historyRecordCount
+    ) {
+
+      historyRecordCount
+        .textContent =
+        String(
+          stations.length
+        );
+    }
+
+    if (
+      stations.length ===
+      0
+    ) {
+
+      if (
+        historyStationEmpty
+      ) {
+
+        historyStationEmpty
+          .style
+          .display =
+          "block";
+      }
+
+      return;
+    }
+
+    if (
+      historyStationEmpty
+    ) {
+
+      historyStationEmpty
+        .style
+        .display =
+        "none";
+    }
+
+    stations.forEach(
+      (
+        station
+      ) => {
+
+        const versions =
+          getStationVersions(
+            station.id
+          );
+
+        const alterations =
+          getStationAlterations(
+            station.id
+          );
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+        card.className =
+          "station-management-card";
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                ${escapeHtml(
+                  station
+                    .station_code ||
+                  "NO CODE"
+                )}
+              </span>
+
+              <h3>
+                ${escapeHtml(
+                  station
+                    .station_name ||
+                  "Unnamed Station"
+                )}
+              </h3>
+
+            </div>
+
+
+            <span class="station-status-badge">
+
+              ${escapeHtml(
+                ctrStatusLabel(
+                  station
+                    .ctr_status
+                )
+              )}
+
+            </span>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Current Version
+              </span>
+
+              <strong>
+
+                ${
+                  Number(
+                    station
+                      .current_version ||
+                    0
+                  ) > 0
+
+                    ? `V${Number(
+                        station
+                          .current_version
+                      )}`
+
+                    : "—"
+                }
+
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                CTR Version Records
+              </span>
+
+              <strong>
+                ${versions.length}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Alterations
+              </span>
+
+              <strong>
+                ${alterations.length}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Station Status
+              </span>
+
+              <strong>
+
+                ${
+                  station
+                    .is_active ===
+                  false
+
+                    ? "Archived Station"
+
+                    : "Active Station"
+                }
+
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          <div class="station-card-actions">
+
+            <button
+              type="button"
+              class="primary-action"
+              data-open-station-history="${escapeHtml(
+                station.id
+              )}"
+            >
+              View CTR History
+            </button>
+
+          </div>
+
+        `;
+
+        historyStationList
+          .appendChild(
+            card
+          );
+      }
+    );
+
+    historyStationList
+      .querySelectorAll(
+        "[data-open-station-history]"
+      )
+      .forEach(
+        (
+          button
+        ) => {
+
+          button
+            .addEventListener(
+              "click",
+              () => {
+
+                openStationHistory(
+                  button
+                    .dataset
+                    .openStationHistory
+                );
+              }
+            );
+        }
+      );
+  }
+
+  function openStationHistory(
+    stationId
+  ) {
+
+    const station =
+      state
+        .stations
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            stationId
+
+        );
+
+    if (
+      !station
+    ) {
+
+      return;
+    }
+
+    state.currentLevel =
+      "DETAIL";
+
+    state.selectedStation =
+      station;
+
+    if (
+      !state
+        .selectedDivision
+    ) {
+
+      state.selectedDivision =
+
+        state
+          .divisions
+          .find(
+            (
+              division
+            ) =>
+
+              division.id ===
+              station
+                .division_id
+
+          ) ||
+
+        state
+          .divisions
+          .find(
+            (
+              division
+            ) =>
+
+              division
+                .division_name ===
+              station
+                .division
+
+          ) ||
+
+        null;
+    }
+
+    if (
+      historyDivisionSection
+    ) {
+
+      historyDivisionSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyStationSection
+    ) {
+
+      historyStationSection
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyDetailSection
+    ) {
+
+      historyDetailSection
+        .style
+        .display =
+        "block";
+    }
+
+    if (
+      historyNavigation
+    ) {
+
+      historyNavigation
+        .style
+        .display =
+        "flex";
+    }
+
+    if (
+      historySearchToolbar
+    ) {
+
+      historySearchToolbar
+        .style
+        .display =
+        "none";
+    }
+
+    if (
+      historyCurrentSelection
+    ) {
+
+      historyCurrentSelection
+        .textContent =
+
+        `${
+          station
+            .station_name ||
+          "Station"
+        } (${
+          station
+            .station_code ||
+          "—"
+        })`;
+    }
+
+    if (
+      historyPageTitle
+    ) {
+
+      historyPageTitle
+        .textContent =
+
+        `${
+          station
+            .station_name ||
+          "Station"
+        } CTR History`;
+    }
+
+    if (
+      historyPageDescription
+    ) {
+
+      historyPageDescription
+        .textContent =
+        "View approved CTR versions, final signed PDFs and alteration history.";
+    }
+
+    setHistoryUrl(
+
+      state
+        .selectedDivision
+        ?.id ||
+
+      station
+        .division_id ||
+
+      null,
+
+      station.id
+
+    );
+
+    renderSelectedStation();
+  }
+
+  /* =========================================================
+     SELECTED STATION
+  ========================================================= */
+
+  function renderSelectedStation() {
+
+    const station =
+      state
+        .selectedStation;
+
+    if (
+      !station
+    ) {
+
+      return;
+    }
+
+    const versions =
+      getStationVersions(
+        station.id
+      );
+
+    const alterations =
+      getStationAlterations(
+        station.id
+      );
+
+    if (
+      selectedStationName
+    ) {
+
+      selectedStationName
+        .textContent =
+        station
+          .station_name ||
+        "Station";
+    }
+
+    if (
+      selectedStationCode
+    ) {
+
+      selectedStationCode
+        .textContent =
+        station
+          .station_code ||
+        "—";
+    }
+
+    if (
+      selectedStationMeta
+    ) {
+
+      selectedStationMeta
+        .textContent =
+
+        `${
+          station
+            .station_code ||
+          "No Code"
+        } • ${
+          state
+            .selectedDivision
+            ?.division_name ||
+          station
+            .division ||
+          "Division"
+        }`;
+    }
+
+    if (
+      selectedStationStatus
+    ) {
+
+      selectedStationStatus
+        .textContent =
+        ctrStatusLabel(
+          station
+            .ctr_status
+        );
+    }
+
+    if (
+      historyVersionCount
+    ) {
+
+      historyVersionCount
+        .textContent =
+        String(
+          versions.length
+        );
+    }
+
+    if (
+      historyAlterationCount
+    ) {
+
+      historyAlterationCount
+        .textContent =
+        String(
+          alterations.length
+        );
+    }
+
+    if (
+      historyLatestVersion
+    ) {
+
+      const latest =
+        versions.length
+
+          ? Math.max(
+
+              ...versions.map(
+                (
+                  version
+                ) =>
+
+                  Number(
+                    version
+                      .version_number ||
+                    0
+                  )
+
+              )
+
+            )
+
+          : null;
+
+      historyLatestVersion
+        .textContent =
+
+        latest
+
+          ? `V${latest}`
+
+          : "—";
+    }
+
+    renderVersionHistory(
+      versions
+    );
+
+    renderAlterationHistory(
+      alterations
+    );
+  }
+
+  /* =========================================================
+     VERSION HISTORY
+  ========================================================= */
+
+  function renderVersionHistory(
+    versions
+  ) {
+
+    if (
+      !historyVersionList
+    ) {
+
+      return;
+    }
+
+    historyVersionList
+      .innerHTML =
+      "";
+
+    if (
+      versions.length ===
+      0
+    ) {
+
+      if (
+        historyVersionEmpty
+      ) {
+
+        historyVersionEmpty
+          .style
+          .display =
+          "block";
+      }
+
+      return;
+    }
+
+    if (
+      historyVersionEmpty
+    ) {
+
+      historyVersionEmpty
+        .style
+        .display =
+        "none";
+    }
+
+    versions.forEach(
+      (
+        version
+      ) => {
+
+        const versionNumber =
+          Number(
+            version
+              .version_number ||
+            0
+          );
+
+        const approved =
+          isApprovedVersion(
+            version
+          );
+
+        const finalPdfPath =
+          getFinalPdfPath(
+            version
+          );
+
+        const hasFinalPdf =
+          Boolean(
+            finalPdfPath
+          );
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+        card.className =
+          "station-management-card";
+
+        card.style
+          .marginBottom =
+          "15px";
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                CTR VERSION
+              </span>
+
+              <h3>
+
+                ${
+                  version
+                    .version_label
+
+                    ? escapeHtml(
+                        version
+                          .version_label
+                      )
+
+                    : `Version ${versionNumber}`
+                }
+
+              </h3>
+
+            </div>
+
+
+            <span class="station-status-badge">
+
+              ${escapeHtml(
+                ctrStatusLabel(
+                  version.status
+                )
+              )}
+
+            </span>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Version
+              </span>
+
+              <strong>
+                V${versionNumber}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Record Type
+              </span>
+
+              <strong>
+
+                ${escapeHtml(
+                  versionSourceLabel(
+                    version
+                      .source_type
+                  )
+                )}
+
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Finalized
+              </span>
+
+              <strong>
+
+                ${escapeHtml(
+                  formatDate(
+
+                    version
+                      .finalized_at ||
+
+                    version
+                      .signed_at ||
+
+                    version
+                      .created_at
+
+                  )
+                )}
+
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Digital Signature
+              </span>
+
+              <strong>
+
+                ${
+                  hasFinalPdf
+
+                    ? "Final DSC PDF Stored"
+
+                    : version
+                        .digitally_signed
+
+                      ? "DSC Record Available"
+
+                      : "—"
+                }
+
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          <div class="station-card-actions">
+
+            ${
+              approved
+
+                ? `
+
+                    <button
+                      type="button"
+                      class="primary-action"
+                      data-view-ctr="${escapeHtml(
+                        version.id
+                      )}"
+                    >
+                      View CTR
+                    </button>
+
+                  `
+
+                : `
+
+                    <button
+                      type="button"
+                      class="secondary-action"
+                      disabled
+                    >
+                      CTR Not Approved
+                    </button>
+
+                  `
+            }
+
+
+            ${
+              hasFinalPdf
+
+                ? `
+
+                    <button
+                      type="button"
+                      class="secondary-action"
+                      data-open-pdf="${escapeHtml(
+                        version.id
+                      )}"
+                    >
+                      Open Signed PDF
+                    </button>
+
+
+                    <button
+                      type="button"
+                      class="secondary-action"
+                      data-download-pdf="${escapeHtml(
+                        version.id
+                      )}"
+                    >
+                      Download Signed PDF
+                    </button>
+
+                  `
+
+                : `
+
+                    <button
+                      type="button"
+                      class="secondary-action"
+                      disabled
+                    >
+                      Final Signed PDF Not Available
+                    </button>
+
+                  `
+            }
+
+          </div>
+
+        `;
+
+        historyVersionList
+          .appendChild(
+            card
+          );
+      }
+    );
+
+    /* VIEW CTR */
+
+    historyVersionList
+      .querySelectorAll(
+        "[data-view-ctr]"
+      )
+      .forEach(
+        (
+          button
+        ) => {
+
+          button
+            .addEventListener(
+              "click",
+              () => {
+
+                openApprovedCtr(
+                  button
+                    .dataset
+                    .viewCtr
+                );
+              }
+            );
+        }
+      );
+
+    /* OPEN SIGNED PDF */
+
+    historyVersionList
+      .querySelectorAll(
+        "[data-open-pdf]"
+      )
+      .forEach(
+        (
+          button
+        ) => {
+
+          button
+            .addEventListener(
+              "click",
+              async () => {
+
+                await openStoredPdf(
+                  button
+                    .dataset
+                    .openPdf
+                );
+              }
+            );
+        }
+      );
+
+    /* DOWNLOAD SIGNED PDF */
+
+    historyVersionList
+      .querySelectorAll(
+        "[data-download-pdf]"
+      )
+      .forEach(
+        (
+          button
+        ) => {
+
+          button
+            .addEventListener(
+              "click",
+              async () => {
+
+                await downloadStoredPdf(
+                  button
+                    .dataset
+                    .downloadPdf
+                );
+              }
+            );
+        }
+      );
+  }
+
+  /* =========================================================
+     ALTERATION HISTORY
+  ========================================================= */
+
+  function renderAlterationHistory(
+    alterations
+  ) {
+
+    if (
+      !historyAlterationList
+    ) {
+
+      return;
+    }
+
+    historyAlterationList
+      .innerHTML =
+      "";
+
+    if (
+      alterations.length ===
+      0
+    ) {
+
+      if (
+        historyAlterationEmpty
+      ) {
+
+        historyAlterationEmpty
+          .style
+          .display =
+          "block";
+      }
+
+      return;
+    }
+
+    if (
+      historyAlterationEmpty
+    ) {
+
+      historyAlterationEmpty
+        .style
+        .display =
+        "none";
+    }
+
+    alterations.forEach(
+      (
+        alteration
+      ) => {
+
+        const alterationNumber =
+          alteration
+            .alteration_number ??
+          "—";
+
+        const title =
+          alteration.title ||
+
+          `Alteration ${alterationNumber}`;
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+        card.className =
+          "station-management-card";
+
+        card.style
+          .marginBottom =
+          "15px";
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                ALTERATION ${escapeHtml(
+                  alterationNumber
+                )}
+              </span>
+
+              <h3>
+                ${escapeHtml(
+                  title
+                )}
+              </h3>
+
+            </div>
+
+
+            <span class="station-status-badge">
+
+              ${escapeHtml(
+                alterationStatusLabel(
+                  alteration
+                    .status
+                )
+              )}
+
+            </span>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Alteration No.
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  alterationNumber
+                )}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Type
+              </span>
+
+              <strong>
+
+                ${escapeHtml(
+                  alterationTypeLabel(
+                    alteration
+                      .alteration_type
+                  )
+                )}
+
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Created
+              </span>
+
+              <strong>
+
+                ${escapeHtml(
+                  formatDate(
+                    alteration
+                      .created_at
+                  )
+                )}
+
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Submitted
+              </span>
+
+              <strong>
+
+                ${escapeHtml(
+                  formatDate(
+                    alteration
+                      .submitted_at
+                  )
+                )}
+
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          ${
+            alteration.reason
+
+              ? `
+
+                  <div
+                    style="
+                      margin:0 17px 17px;
+                      padding:13px 14px;
+                      background:#f8fafc;
+                      border:1px solid #e1e8f0;
+                      border-radius:8px;
+                    "
+                  >
+
+                    <span
+                      style="
+                        display:block;
+                        margin-bottom:5px;
+                        color:#748498;
+                        font-size:9px;
+                        font-weight:600;
+                        text-transform:uppercase;
+                        letter-spacing:.5px;
+                      "
+                    >
+                      Reason / Description
+                    </span>
+
+
+                    <strong
+                      style="
+                        color:#253b53;
+                        font-size:12px;
+                        line-height:1.5;
+                      "
+                    >
+
+                      ${escapeHtml(
+                        alteration
+                          .reason
+                      )}
+
+                    </strong>
+
+                  </div>
+
+                `
+
+              : ""
+          }
+
+        `;
+
+        historyAlterationList
+          .appendChild(
+            card
+          );
+      }
+    );
+  }
+
+  /* =========================================================
+     VIEW APPROVED CTR DRAWING
+  ========================================================= */
+
+  function openApprovedCtr(
+    versionId
+  ) {
+
+    const version =
+      state
+        .versions
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            versionId
+
+        );
+
+    if (
+      !version
+    ) {
+
+      alert(
+        "CTR version was not found."
+      );
+
+      return;
+    }
+
+    const url =
+      new URL(
+        "approved-view.html",
+        window.location.href
+      );
+
+    url.searchParams
+      .set(
+        "versionId",
+        version.id
+      );
+
+    url.searchParams
+      .set(
+        "station",
+        version
+          .station_id
+      );
+
+    url.searchParams
+      .set(
+        "version",
+        String(
+          version
+            .version_number
+        )
+      );
+
+    window.location.href =
+      url.href;
+  }
+
+  /* =========================================================
+     PDF FILE NAME
+  ========================================================= */
+
+  function getPdfFileName(
+    version
+  ) {
+
+    const station =
+      state
+        .stations
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            version
+              .station_id
+
+        );
+
+    const stationCode =
+      String(
+        station
+          ?.station_code ||
+        "CTR"
+      )
+        .trim()
+        .replace(
+          /[^a-zA-Z0-9_-]/g,
+          "_"
+        );
+
+    const versionNumber =
+      Number(
+        version
+          .version_number ||
+        0
+      );
+
+    return (
+      `${stationCode}_CTR_V${versionNumber}_FINAL_SIGNED.pdf`
+    );
+  }
+
+  /* =========================================================
+     SIGNED URL
+  ========================================================= */
+
+  async function createFinalPdfUrl(
+    version,
+    download = false
+  ) {
+
+    const finalPdfPath =
+      getFinalPdfPath(
+        version
+      );
+
+    if (
+      !finalPdfPath
+    ) {
+
+      throw new Error(
+        "Final digitally signed PDF is not available for this CTR version."
+      );
+    }
+
+    const client =
+      await waitForSupabaseClient();
+
+    if (
+      !client
+    ) {
+
+      throw new Error(
+        "Supabase connection is unavailable."
+      );
+    }
+
+    const options =
+      download
+
+        ? {
+
+            download:
+              getPdfFileName(
+                version
+              )
+
+          }
+
+        : undefined;
+
+    const {
+      data,
+      error
+    } =
+      await client
+        .storage
+        .from(
+          STORAGE_BUCKET
+        )
+        .createSignedUrl(
+
+          finalPdfPath,
+
+          SIGNED_URL_LIFETIME_SECONDS,
+
+          options
+
+        );
+
+    if (
+      error
+    ) {
+
+      throw error;
+    }
+
+    if (
+      !data
+        ?.signedUrl
+    ) {
+
+      throw new Error(
+        "Final signed PDF link could not be created."
+      );
+    }
+
+    return data
+      .signedUrl;
+  }
+
+  /* =========================================================
+     OPEN FINAL SIGNED PDF
+  ========================================================= */
+
+  async function openStoredPdf(
+    versionId
+  ) {
+
+    const version =
+      state
+        .versions
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            versionId
+
+        );
+
+    if (
+      !version
+    ) {
+
+      alert(
+        "CTR version was not found."
+      );
+
+      return;
+    }
+
+    if (
+      !getFinalPdfPath(
+        version
+      )
+    ) {
+
+      alert(
+        "Final digitally signed PDF is not available for this CTR version."
+      );
+
+      return;
+    }
+
+    const pdfWindow =
+      window.open(
+        "",
+        "_blank"
+      );
+
+    try {
+
+      const url =
+        await createFinalPdfUrl(
+          version,
+          false
+        );
+
+      if (
+        pdfWindow
+      ) {
+
+        pdfWindow
+          .location
+          .href =
+          url;
       }
 
       else {
 
-        console.warn(
-          "History data source unavailable:",
-          result.reason
-        );
-
+        window.location.href =
+          url;
       }
-
-    }
-  );
-
-
-  if (!successCount) {
-
-    throw new Error(
-      "No history data source could be accessed."
-    );
-
-  }
-
-}
-
-
-/* =========================================================
-   LOAD STATIONS
-========================================================= */
-
-async function loadStations() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from("stations")
-      .select(
-        `
-          id,
-          station_name,
-          station_code,
-          division,
-          current_version,
-          ctr_status
-        `
-      )
-      .order(
-        "station_name",
-        {
-          ascending: true
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  historyState.stations.clear();
-
-
-  (data || []).forEach(
-    function (station) {
-
-      historyState.stations.set(
-        station.id,
-        station
-      );
-
-    }
-  );
-
-}
-
-
-/* =========================================================
-   LOAD ALTERATION HISTORY
-========================================================= */
-
-async function loadAlterations() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from("alterations")
-      .select(
-        `
-          id,
-          station_id,
-          base_version_id,
-          alteration_number,
-          alteration_type,
-          title,
-          reason,
-          change_summary,
-          status,
-          created_by,
-          submitted_by,
-          submitted_at,
-          finalized_version_id,
-          created_at,
-          updated_at
-        `
-      )
-      .order(
-        "created_at",
-        {
-          ascending: false
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  historyState.alterations =
-    Array.isArray(data)
-      ? data
-      : [];
-
-}
-
-
-/* =========================================================
-   LOAD OFFICER APPROVAL HISTORY
-========================================================= */
-
-async function loadApprovalRecords() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from("approval_records")
-      .select(
-        `
-          id,
-          alteration_id,
-          stage_number,
-          stage_name,
-          officer_id,
-          officer_name,
-          officer_designation,
-          action,
-          remarks,
-          action_at,
-          created_at
-        `
-      )
-      .order(
-        "created_at",
-        {
-          ascending: false
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  historyState.approvals =
-    Array.isArray(data)
-      ? data
-      : [];
-
-}
-
-
-/* =========================================================
-   LOAD CTR VERSION HISTORY
-========================================================= */
-
-async function loadCtrVersions() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from("ctr_versions")
-      .select(
-        `
-          id,
-          station_id,
-          version_number,
-          version_label,
-          source_type,
-          status,
-          previous_version_id,
-          pdf_path,
-          digitally_signed,
-          signed_by,
-          signed_at,
-          finalized_at,
-          created_at
-        `
-      )
-      .order(
-        "created_at",
-        {
-          ascending: false
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  historyState.versions =
-    Array.isArray(data)
-      ? data
-      : [];
-
-}
-
-
-/* =========================================================
-   LOAD PERMANENT AUDIT LOG
-========================================================= */
-
-async function loadAuditLogs() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from("audit_logs")
-      .select(
-        `
-          id,
-          station_id,
-          alteration_id,
-          version_id,
-          user_id,
-          user_name,
-          user_designation,
-          action,
-          entity_type,
-          entity_id,
-          old_data,
-          new_data,
-          remarks,
-          created_at
-        `
-      )
-      .order(
-        "created_at",
-        {
-          ascending: false
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  historyState.auditLogs =
-    Array.isArray(data)
-      ? data
-      : [];
-
-}
-
-
-/* =========================================================
-   PREPARE PAGE CONTROLS
-========================================================= */
-
-function prepareHistoryControls() {
-
-  const searchInput =
-    document.getElementById(
-      "historySearch"
-    );
-
-
-  if (searchInput) {
-
-    searchInput.addEventListener(
-      "input",
-      function () {
-
-        filterCurrentHistory(
-          searchInput.value
-        );
-
-      }
-    );
-
-  }
-
-
-  const cards =
-    document.querySelectorAll(
-      ".page-content > .module-grid > .module-card"
-    );
-
-
-  if (
-    cards.length < 4
-  ) {
-    return;
-  }
-
-
-  const alterationsButton =
-    cards[0].querySelector(
-      "button"
-    );
-
-
-  const approvalsButton =
-    cards[1].querySelector(
-      "button"
-    );
-
-
-  const versionsButton =
-    cards[2].querySelector(
-      "button"
-    );
-
-
-  const correctionsButton =
-    cards[3].querySelector(
-      "button"
-    );
-
-
-  if (alterationsButton) {
-
-    alterationsButton.onclick =
-      showAllAlterations;
-
-  }
-
-
-  if (approvalsButton) {
-
-    approvalsButton.onclick =
-      showApprovalHistory;
-
-  }
-
-
-  if (versionsButton) {
-
-    versionsButton.onclick =
-      showVersionHistory;
-
-  }
-
-
-  if (correctionsButton) {
-
-    correctionsButton.onclick =
-      showCorrectionHistory;
-
-  }
-
-}
-
-
-/* =========================================================
-   UPDATE CATEGORY CARDS
-========================================================= */
-
-function updateHistoryCategoryCards() {
-
-  const cards =
-    document.querySelectorAll(
-      ".page-content > .module-grid > .module-card"
-    );
-
-
-  if (
-    cards.length < 4
-  ) {
-    return;
-  }
-
-
-  const correctionRecords =
-    getCorrectionRecords();
-
-
-  configureHistoryButton(
-    cards[0],
-    historyState.alterations.length,
-    "Alteration",
-    "No Alterations Yet"
-  );
-
-
-  configureHistoryButton(
-    cards[1],
-    historyState.approvals.length,
-    "Approval Record",
-    "No Approval History"
-  );
-
-
-  configureHistoryButton(
-    cards[2],
-    historyState.versions.length,
-    "CTR Version",
-    "No Versions Yet"
-  );
-
-
-  configureHistoryButton(
-    cards[3],
-    correctionRecords.length,
-    "Correction",
-    "No Corrections Yet"
-  );
-
-}
-
-
-/* =========================================================
-   CONFIGURE CARD BUTTON
-========================================================= */
-
-function configureHistoryButton(
-  card,
-  count,
-  label,
-  emptyText
-) {
-
-  const button =
-    card.querySelector(
-      "button"
-    );
-
-
-  if (!button) {
-    return;
-  }
-
-
-  if (!count) {
-
-    button.disabled =
-      true;
-
-    button.textContent =
-      emptyText;
-
-    return;
-
-  }
-
-
-  button.disabled =
-    false;
-
-
-  button.textContent =
-    count === 1
-      ? `View 1 ${label}`
-      : `View ${count} ${label}s`;
-
-}
-
-
-/* =========================================================
-   COMPLETE AUDIT TRAIL
-========================================================= */
-
-function showAuditTrail() {
-
-  historyState.currentCategory =
-    "AUDIT";
-
-
-  const combinedRecords = [];
-
-
-  /* -------------------------------------------------------
-     ALTERATIONS
-  ------------------------------------------------------- */
-
-  historyState.alterations.forEach(
-    function (record) {
-
-      combinedRecords.push({
-        type: "ALTERATION",
-        data: record
-      });
-
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     APPROVAL ACTIONS
-  ------------------------------------------------------- */
-
-  historyState.approvals.forEach(
-    function (record) {
-
-      combinedRecords.push({
-        type: "APPROVAL",
-        data: record
-      });
-
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     CTR VERSIONS
-  ------------------------------------------------------- */
-
-  historyState.versions.forEach(
-    function (record) {
-
-      combinedRecords.push({
-        type: "VERSION",
-        data: record
-      });
-
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     SYSTEM AUDIT LOG
-  ------------------------------------------------------- */
-
-  historyState.auditLogs.forEach(
-    function (record) {
-
-      combinedRecords.push({
-        type: "AUDIT",
-        data: record
-      });
-
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     NEWEST RECORD FIRST
-  ------------------------------------------------------- */
-
-  combinedRecords.sort(
-    function (a, b) {
-
-      return (
-        getHistoryRecordTimestamp(b) -
-        getHistoryRecordTimestamp(a)
-      );
-
-    }
-  );
-
-
-  historyState.currentRecords =
-    combinedRecords;
-
-
-  renderHistoryRecords(
-    historyState.currentRecords,
-    "Complete Audit Trail",
-    "Combined chronological history of CTR alterations, officer actions, versions and system audit records."
-  );
-
-}
-
- requestAnimationFrame(function () {
-
-  const resultsSection =
-    document.getElementById(
-      "historyResultsSection"
-    );
-
-  if (resultsSection) {
-
-    resultsSection.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
-
-  }
-
-});
-
-function getHistoryRecordTimestamp(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  let value = null;
-
-
-  switch (
-    wrappedRecord.type
-  ) {
-
-    case "ALTERATION":
-
-      value =
-        record.updated_at ||
-        record.submitted_at ||
-        record.created_at;
-
-      break;
-
-
-    case "APPROVAL":
-
-      value =
-        record.action_at ||
-        record.created_at;
-
-      break;
-
-
-    case "VERSION":
-
-      value =
-        record.finalized_at ||
-        record.signed_at ||
-        record.created_at;
-
-      break;
-
-
-    case "AUDIT":
-
-      value =
-        record.created_at;
-
-      break;
-
-  }
-
-
-  const timestamp =
-    new Date(
-      value || 0
-    ).getTime();
-
-
-  return Number.isNaN(
-    timestamp
-  )
-    ? 0
-    : timestamp;
-
-}
-
-
-/* =========================================================
-   ALL ALTERATIONS
-========================================================= */
-
-function showAllAlterations() {
-
-  historyState.currentCategory =
-    "ALTERATIONS";
-
-
-  historyState.currentRecords =
-    historyState.alterations.map(
-      function (record) {
-
-        return {
-          type: "ALTERATION",
-          data: record
-        };
-
-      }
-    );
-
-
-  clearHistorySearch();
-
-
-  renderHistoryRecords(
-    historyState.currentRecords,
-    "All CTR Alterations",
-    "Complete station-wise CTR alteration record."
-  );
-
-}
-
-
-/* =========================================================
-   APPROVAL HISTORY
-========================================================= */
-
-function showApprovalHistory() {
-
-  historyState.currentCategory =
-    "APPROVALS";
-
-
-  historyState.currentRecords =
-    historyState.approvals.map(
-      function (record) {
-
-        return {
-          type: "APPROVAL",
-          data: record
-        };
-
-      }
-    );
-
-
-  clearHistorySearch();
-
-
-  renderHistoryRecords(
-    historyState.currentRecords,
-    "Approval History",
-    "Review, return, approval and officer actions recorded during CTR workflow."
-  );
-
-}
-
-
-/* =========================================================
-   VERSION HISTORY
-========================================================= */
-
-function showVersionHistory() {
-
-  historyState.currentCategory =
-    "VERSIONS";
-
-
-  historyState.currentRecords =
-    historyState.versions.map(
-      function (record) {
-
-        return {
-          type: "VERSION",
-          data: record
-        };
-
-      }
-    );
-
-
-  clearHistorySearch();
-
-
-  renderHistoryRecords(
-    historyState.currentRecords,
-    "CTR Version History",
-    "Baseline, approved, current and superseded CTR versions."
-  );
-
-}
-
-
-/* =========================================================
-   CORRECTION HISTORY
-========================================================= */
-
-function showCorrectionHistory() {
-
-  historyState.currentCategory =
-    "CORRECTIONS";
-
-
-  historyState.currentRecords =
-    getCorrectionRecords().map(
-      function (record) {
-
-        return {
-          type: "ALTERATION",
-          data: record
-        };
-
-      }
-    );
-
-
-  clearHistorySearch();
-
-
-  renderHistoryRecords(
-    historyState.currentRecords,
-    "Reopened / Corrected CTR",
-    "CTR records returned or reopened through a controlled correction process."
-  );
-
-}
-
-
-/* =========================================================
-   GET CORRECTION RECORDS
-========================================================= */
-
-function getCorrectionRecords() {
-
-  return historyState.alterations.filter(
-    function (alteration) {
-
-      return (
-
-        alteration.alteration_type ===
-          "CORRECTION"
-
-        ||
-
-        alteration.status ===
-          "RETURNED_FOR_CORRECTION"
-
-      );
-
-    }
-  );
-
-}
-
-
-/* =========================================================
-   SEARCH CURRENT HISTORY CATEGORY
-========================================================= */
-
-function filterCurrentHistory(
-  value
-) {
-
-  const search =
-    String(
-      value || ""
-    )
-      .trim()
-      .toLowerCase();
-
-
-  if (!search) {
-
-    renderHistoryRecords(
-      historyState.currentRecords,
-      getCurrentCategoryTitle(),
-      getCurrentCategoryDescription()
-    );
-
-    return;
-
-  }
-
-
-  const filtered =
-    historyState.currentRecords.filter(
-      function (record) {
-
-        return (
-          buildHistorySearchText(
-            record
-          )
-            .toLowerCase()
-            .includes(search)
-        );
-
-      }
-    );
-
-
-  renderHistoryRecords(
-    filtered,
-    getCurrentCategoryTitle(),
-    `Search results for "${value.trim()}"`
-  );
-
-}
-
-
-/* =========================================================
-   BUILD SEARCH TEXT
-========================================================= */
-
-function buildHistorySearchText(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  const station =
-    getStationForRecord(
-      wrappedRecord
-    );
-
-
-  let values = [
-
-    station?.station_name,
-
-    station?.station_code,
-
-    wrappedRecord.type
-
-  ];
-
-
-  if (
-    wrappedRecord.type ===
-    "ALTERATION"
-  ) {
-
-    values.push(
-
-      record.alteration_number,
-
-      record.alteration_type,
-
-      record.title,
-
-      record.reason,
-
-      record.status,
-
-      getAlterationUserName(
-        record.id
-      )
-
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "APPROVAL"
-  ) {
-
-    values.push(
-
-      record.stage_name,
-
-      record.officer_name,
-
-      record.officer_designation,
-
-      record.action,
-
-      record.remarks,
-
-      getApprovalAlterationNumber(
-        record
-      )
-
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "VERSION"
-  ) {
-
-    values.push(
-
-      record.version_number,
-
-      record.version_label,
-
-      record.source_type,
-
-      record.status
-
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "AUDIT"
-  ) {
-
-    values.push(
-
-      record.user_name,
-
-      record.user_designation,
-
-      record.action,
-
-      record.entity_type,
-
-      record.remarks
-
-    );
-
-  }
-
-
-  return values
-    .filter(
-      value =>
-        value !== null &&
-        value !== undefined
-    )
-    .join(" ");
-
-}
-
-
-/* =========================================================
-   RENDER HISTORY LIST
-========================================================= */
-
-function renderHistoryRecords(
-  records,
-  title,
-  description
-) {
-
-  let section =
-    document.getElementById(
-      "historyResultsSection"
-    );
-
-
-  if (!section) {
-
-    section =
-      document.createElement(
-        "section"
-      );
-
-
-    section.id =
-      "historyResultsSection";
-
-
-    section.className =
-      "workflow-section";
-
-
-    const categoryGrid =
-      document.querySelector(
-        ".page-content > .module-grid"
-      );
-
-
-    if (categoryGrid) {
-
-      categoryGrid.insertAdjacentElement(
-        "afterend",
-        section
-      );
-
     }
 
-  }
-
-
-  if (!section) {
-    return;
-  }
-
-
-  section.innerHTML =
-    `
-      <div class="section-title">
-
-        <h2>
-          ${escapeHistoryHtml(title)}
-        </h2>
-
-        <p>
-          ${escapeHistoryHtml(description)}
-        </p>
-
-      </div>
-
-      <div
-        id="historyRecordsGrid"
-        class="module-grid"
-      ></div>
-    `;
-
-
-  const grid =
-    section.querySelector(
-      "#historyRecordsGrid"
-    );
-
-
-  updateTotalRecordCount(
-    records.length
-  );
-
-
-  updateHistoryHero(
-    records.length
-  );
-
-
-  if (!records.length) {
-
-    grid.innerHTML =
-      `
-        <article class="module-card">
-
-          <div class="card-icon">
-            ◷
-          </div>
-
-          <div class="card-content">
-
-            <span class="card-label">
-              NO RECORD
-            </span>
-
-            <h3>
-              No history records found
-            </h3>
-
-            <p>
-              There are no records available for this history category.
-            </p>
-
-          </div>
-
-        </article>
-      `;
-
-
-    resetHistorySummary();
-
-    return;
-
-  }
-
-
-  records.forEach(
-    function (record) {
-
-      grid.appendChild(
-        createHistoryRecordCard(
-          record
-        )
-      );
-
-    }
-  );
-
-
-  updateHistorySummary(
-    records[0]
-  );
-
-}
-
-
-/* =========================================================
-   CREATE HISTORY RECORD CARD
-========================================================= */
-
-function createHistoryRecordCard(
-  wrappedRecord
-) {
-
-  const card =
-    document.createElement(
-      "article"
-    );
-
-
-  card.className =
-    "module-card";
-
-
-  const display =
-    getHistoryRecordDisplay(
-      wrappedRecord
-    );
-
-
-  card.innerHTML =
-    `
-      <div class="card-icon">
-        ${display.icon}
-      </div>
-
-      <div class="card-content">
-
-        <span class="card-label">
-          ${escapeHistoryHtml(
-            display.label
-          )}
-        </span>
-
-        <h3>
-          ${escapeHistoryHtml(
-            display.title
-          )}
-        </h3>
-
-        <p>
-          ${display.description}
-        </p>
-
-        <button
-          type="button"
-          class="history-detail-button"
-        >
-          View Details
-        </button>
-
-      </div>
-    `;
-
-
-  const button =
-    card.querySelector(
-      ".history-detail-button"
-    );
-
-
-  if (button) {
-
-    button.addEventListener(
-      "click",
-      function () {
-
-        updateHistorySummary(
-          wrappedRecord
-        );
-
-
-        scrollToHistorySummary();
-
-      }
-    );
-
-  }
-
-
-  return card;
-
-}
-
-
-/* =========================================================
-   HISTORY RECORD DISPLAY DATA
-========================================================= */
-
-function getHistoryRecordDisplay(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  const station =
-    getStationForRecord(
-      wrappedRecord
-    );
-
-
-  const stationName =
-    getStationDisplayName(
-      station
-    );
-
-
-  if (
-    wrappedRecord.type ===
-    "ALTERATION"
-  ) {
-
-    return {
-
-      icon: "✎",
-
-      label:
-        formatHistoryStatus(
-          record.status
-        ),
-
-      title:
-        `${stationName} — ${getAlterationNumber(record)}`,
-
-      description:
-        `
-          <strong>Type:</strong>
-          ${escapeHistoryHtml(
-            formatHistoryStatus(
-              record.alteration_type
-            )
-          )}
-          <br>
-
-          <strong>Title:</strong>
-          ${escapeHistoryHtml(
-            record.title || "—"
-          )}
-          <br>
-
-          <strong>Created:</strong>
-          ${escapeHistoryHtml(
-            formatHistoryDateTime(
-              record.created_at
-            )
-          )}
-        `
-
-    };
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "APPROVAL"
-  ) {
-
-    return {
-
-      icon: "✓",
-
-      label:
-        formatHistoryStatus(
-          record.action
-        ),
-
-      title:
-        `${stationName} — ${getApprovalAlterationNumber(record)}`,
-
-      description:
-        `
-          <strong>Stage:</strong>
-          ${escapeHistoryHtml(
-            record.stage_name || "—"
-          )}
-          <br>
-
-          <strong>Officer:</strong>
-          ${escapeHistoryHtml(
-            getOfficerDisplayName(
-              record
-            )
-          )}
-          <br>
-
-          <strong>Date:</strong>
-          ${escapeHistoryHtml(
-            formatHistoryDateTime(
-              record.action_at ||
-              record.created_at
-            )
-          )}
-        `
-
-    };
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "VERSION"
-  ) {
-
-    return {
-
-      icon: "▤",
-
-      label:
-        formatHistoryStatus(
-          record.status
-        ),
-
-      title:
-        `${stationName} — ${getVersionDisplay(record)}`,
-
-      description:
-        `
-          <strong>Source:</strong>
-          ${escapeHistoryHtml(
-            formatHistoryStatus(
-              record.source_type
-            )
-          )}
-          <br>
-
-          <strong>Digitally Signed:</strong>
-          ${
-            record.digitally_signed
-              ? "Yes"
-              : "No"
-          }
-          <br>
-
-          <strong>Finalized:</strong>
-          ${escapeHistoryHtml(
-            formatHistoryDateTime(
-              record.finalized_at ||
-              record.created_at
-            )
-          )}
-        `
-
-    };
-
-  }
-
-
-  return {
-
-    icon: "◷",
-
-    label:
-      formatHistoryStatus(
-        record.action
-      ),
-
-    title:
-      `${stationName} — ${formatHistoryStatus(
-        record.entity_type || "CTR"
-      )}`,
-
-    description:
-      `
-        <strong>Action By:</strong>
-        ${escapeHistoryHtml(
-          getAuditUserName(
-            record
-          )
-        )}
-        <br>
-
-        <strong>Action:</strong>
-        ${escapeHistoryHtml(
-          formatHistoryStatus(
-            record.action
-          )
-        )}
-        <br>
-
-        <strong>Date:</strong>
-        ${escapeHistoryHtml(
-          formatHistoryDateTime(
-            record.created_at
-          )
-        )}
-      `
-
-  };
-
-}
-
-
-/* =========================================================
-   UPDATE AUDIT SUMMARY
-========================================================= */
-
-function updateHistorySummary(
-  wrappedRecord
-) {
-
-  const values =
-    document.querySelectorAll(
-      ".station-summary-grid .summary-card strong"
-    );
-
-
-  if (
-    values.length < 4
-  ) {
-    return;
-  }
-
-
-  const station =
-    getStationForRecord(
-      wrappedRecord
-    );
-
-
-  values[0].textContent =
-    getStationDisplayName(
-      station
-    );
-
-
-  values[1].textContent =
-    getSummaryAlterationNumber(
-      wrappedRecord
-    );
-
-
-  values[2].textContent =
-    getSummaryActionBy(
-      wrappedRecord
-    );
-
-
-  values[3].textContent =
-    getSummaryDate(
-      wrappedRecord
-    );
-
-}
-
-
-/* =========================================================
-   SUMMARY ALTERATION NUMBER
-========================================================= */
-
-function getSummaryAlterationNumber(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  if (
-    wrappedRecord.type ===
-    "ALTERATION"
-  ) {
-
-    return getAlterationNumber(
-      record
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "APPROVAL"
-  ) {
-
-    return getApprovalAlterationNumber(
-      record
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "AUDIT"
-  ) {
-
-    const alteration =
-      getAlterationById(
-        record.alteration_id
-      );
-
-
-    if (alteration) {
-
-      return getAlterationNumber(
-        alteration
-      );
-
-    }
-
-  }
-
-
-  return "—";
-
-}
-
-
-/* =========================================================
-   SUMMARY ACTION BY
-========================================================= */
-
-function getSummaryActionBy(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  if (
-    wrappedRecord.type ===
-    "APPROVAL"
-  ) {
-
-    return getOfficerDisplayName(
-      record
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "AUDIT"
-  ) {
-
-    return getAuditUserName(
-      record
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "ALTERATION"
-  ) {
-
-    return getAlterationUserName(
-      record.id
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "VERSION"
-  ) {
-
-    const audit =
-      historyState.auditLogs.find(
-        function (log) {
-
-          return (
-            log.version_id ===
-            record.id
-          );
-
-        }
-      );
-
-
-    if (audit) {
-
-      return getAuditUserName(
-        audit
-      );
-
-    }
-
-  }
-
-
-  return "—";
-
-}
-
-
-/* =========================================================
-   SUMMARY DATE
-========================================================= */
-
-function getSummaryDate(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  if (
-    wrappedRecord.type ===
-    "APPROVAL"
-  ) {
-
-    return formatHistoryDateTime(
-      record.action_at ||
-      record.created_at
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "VERSION"
-  ) {
-
-    return formatHistoryDateTime(
-
-      record.finalized_at ||
-
-      record.signed_at ||
-
-      record.created_at
-
-    );
-
-  }
-
-
-  if (
-    wrappedRecord.type ===
-    "ALTERATION"
-  ) {
-
-    return formatHistoryDateTime(
-
-      record.updated_at ||
-
-      record.created_at
-
-    );
-
-  }
-
-
-  return formatHistoryDateTime(
-    record.created_at
-  );
-
-}
-
-
-/* =========================================================
-   FIND STATION FOR RECORD
-========================================================= */
-
-function getStationForRecord(
-  wrappedRecord
-) {
-
-  const record =
-    wrappedRecord.data;
-
-
-  let stationId =
-    record.station_id;
-
-
-  if (
-    !stationId &&
-    wrappedRecord.type ===
-      "APPROVAL"
-  ) {
-
-    const alteration =
-      getAlterationById(
-        record.alteration_id
-      );
-
-
-    stationId =
-      alteration?.station_id;
-
-  }
-
-
-  if (
-    !stationId &&
-    wrappedRecord.type ===
-      "AUDIT"
-  ) {
-
-    if (
-      record.alteration_id
+    catch (
+      error
     ) {
 
-      const alteration =
-        getAlterationById(
-          record.alteration_id
+      if (
+        pdfWindow
+      ) {
+
+        pdfWindow.close();
+      }
+
+      console.error(
+        "Open final signed PDF error:",
+        error
+      );
+
+      alert(
+        error?.message ||
+        "Unable to open final signed PDF."
+      );
+    }
+  }
+
+  /* =========================================================
+     DOWNLOAD FINAL SIGNED PDF
+  ========================================================= */
+
+  async function downloadStoredPdf(
+    versionId
+  ) {
+
+    const version =
+      state
+        .versions
+        .find(
+          (
+            item
+          ) =>
+
+            item.id ===
+            versionId
+
         );
 
+    if (
+      !version
+    ) {
 
-      stationId =
-        alteration?.station_id;
+      alert(
+        "CTR version was not found."
+      );
 
+      return;
     }
 
+    if (
+      !getFinalPdfPath(
+        version
+      )
+    ) {
+
+      alert(
+        "Final digitally signed PDF is not available for this CTR version."
+      );
+
+      return;
+    }
+
+    try {
+
+      const url =
+        await createFinalPdfUrl(
+          version,
+          true
+        );
+
+      const link =
+        document.createElement(
+          "a"
+        );
+
+      link.href =
+        url;
+
+      link.download =
+        getPdfFileName(
+          version
+        );
+
+      link.rel =
+        "noopener";
+
+      document.body
+        .appendChild(
+          link
+        );
+
+      link.click();
+
+      link.remove();
+    }
+
+    catch (
+      error
+    ) {
+
+      console.error(
+        "Download final signed PDF error:",
+        error
+      );
+
+      alert(
+        error?.message ||
+        "Unable to download final signed PDF."
+      );
+    }
   }
 
+  /* =========================================================
+     BACK
+  ========================================================= */
 
-  return (
-    historyState.stations.get(
+  function handleBack() {
+
+    /* DETAIL -> STATIONS */
+
+    if (
+      state.currentLevel ===
+      "DETAIL"
+    ) {
+
+      state.currentLevel =
+        "STATIONS";
+
+      state.selectedStation =
+        null;
+
+      if (
+        historyDetailSection
+      ) {
+
+        historyDetailSection
+          .style
+          .display =
+          "none";
+      }
+
+      if (
+        historyStationSection
+      ) {
+
+        historyStationSection
+          .style
+          .display =
+          "block";
+      }
+
+      if (
+        historySearchToolbar
+      ) {
+
+        historySearchToolbar
+          .style
+          .display =
+          "flex";
+      }
+
+      if (
+        historyCurrentSelection
+      ) {
+
+        historyCurrentSelection
+          .textContent =
+
+          state
+            .selectedDivision
+            ?.division_name ||
+
+          "Division";
+      }
+
+      if (
+        historyPageTitle
+      ) {
+
+        historyPageTitle
+          .textContent =
+
+          state
+            .selectedDivision
+            ?.division_name ||
+
+          "Division History";
+      }
+
+      if (
+        historyPageDescription
+      ) {
+
+        historyPageDescription
+          .textContent =
+          "Select a station to view its CTR version and alteration history.";
+      }
+
+      configureStationSearch();
+
+      setHistoryUrl(
+
+        state
+          .selectedDivision
+          ?.id ||
+        null,
+
+        null
+
+      );
+
+      renderStations();
+
+      window.scrollTo({
+        top: 0,
+        behavior:
+          "smooth"
+      });
+
+      return;
+    }
+
+    /* STATIONS -> DIVISIONS */
+
+    if (
+      state.currentLevel ===
+      "STATIONS"
+    ) {
+
+      showDivisionLevel();
+
+      window.scrollTo({
+        top: 0,
+        behavior:
+          "smooth"
+      });
+    }
+  }
+
+  /* =========================================================
+     URL
+  ========================================================= */
+
+  function setHistoryUrl(
+    divisionId,
+    stationId
+  ) {
+
+    const url =
+      new URL(
+        window.location.href
+      );
+
+    if (
+      divisionId
+    ) {
+
+      url.searchParams
+        .set(
+          "division",
+          divisionId
+        );
+    }
+
+    else {
+
+      url.searchParams
+        .delete(
+          "division"
+        );
+    }
+
+    if (
       stationId
-    ) ||
-    null
-  );
+    ) {
 
-}
+      url.searchParams
+        .set(
+          "station",
+          stationId
+        );
+    }
 
+    else {
 
-/* =========================================================
-   FIND ALTERATION
-========================================================= */
+      url.searchParams
+        .delete(
+          "station"
+        );
+    }
 
-function getAlterationById(
-  alterationId
-) {
-
-  if (!alterationId) {
-    return null;
+    window.history
+      .replaceState(
+        {},
+        "",
+        url
+      );
   }
 
+  function clearHistoryUrl() {
 
-  return (
-    historyState.alterations.find(
-      function (alteration) {
+    const url =
+      new URL(
+        window.location.href
+      );
 
-        return (
-          alteration.id ===
-          alterationId
+    url.searchParams
+      .delete(
+        "division"
+      );
+
+    url.searchParams
+      .delete(
+        "station"
+      );
+
+    window.history
+      .replaceState(
+        {},
+        "",
+        url
+      );
+  }
+
+  /* =========================================================
+     RESTORE URL
+  ========================================================= */
+
+  function restoreHistoryFromUrl() {
+
+    const params =
+      new URLSearchParams(
+        window.location.search
+      );
+
+    const divisionId =
+      params.get(
+        "division"
+      );
+
+    const stationId =
+      params.get(
+        "station"
+      );
+
+    if (
+      stationId
+    ) {
+
+      const station =
+        state
+          .stations
+          .find(
+            (
+              item
+            ) =>
+
+              item.id ===
+              stationId
+
+          );
+
+      if (
+        station
+      ) {
+
+        state.selectedDivision =
+
+          state
+            .divisions
+            .find(
+              (
+                item
+              ) =>
+
+                item.id ===
+                station
+                  .division_id
+
+            ) ||
+
+          state
+            .divisions
+            .find(
+              (
+                item
+              ) =>
+
+                item
+                  .division_name ===
+                station
+                  .division
+
+            ) ||
+
+          null;
+
+        openStationHistory(
+          station.id
         );
 
+        return true;
       }
-    ) ||
-    null
-  );
+    }
 
-}
+    if (
+      divisionId
+    ) {
 
+      const division =
+        state
+          .divisions
+          .find(
+            (
+              item
+            ) =>
 
-/* =========================================================
-   APPROVAL ALTERATION NUMBER
-========================================================= */
+              item.id ===
+              divisionId
 
-function getApprovalAlterationNumber(
-  approval
-) {
+          );
 
-  const alteration =
-    getAlterationById(
-      approval.alteration_id
-    );
+      if (
+        division
+      ) {
 
-
-  if (!alteration) {
-    return "Alteration";
-  }
-
-
-  return getAlterationNumber(
-    alteration
-  );
-
-}
-
-
-/* =========================================================
-   ALTERATION DISPLAY NUMBER
-========================================================= */
-
-function getAlterationNumber(
-  alteration
-) {
-
-  if (
-    alteration.alteration_number ===
-      null ||
-    alteration.alteration_number ===
-      undefined ||
-    alteration.alteration_number ===
-      ""
-  ) {
-
-    return (
-      alteration.alteration_type ===
-        "CORRECTION"
-        ? "Correction"
-        : "Alteration"
-    );
-
-  }
-
-
-  return (
-    alteration.alteration_type ===
-      "CORRECTION"
-      ? `Correction ${alteration.alteration_number}`
-      : `Alteration ${alteration.alteration_number}`
-  );
-
-}
-
-
-/* =========================================================
-   ALTERATION USER NAME FROM AUDIT LOG
-========================================================= */
-
-function getAlterationUserName(
-  alterationId
-) {
-
-  const log =
-    historyState.auditLogs.find(
-      function (record) {
-
-        return (
-          record.alteration_id ===
-          alterationId
+        openDivision(
+          division.id
         );
 
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /* =========================================================
+     EVENTS
+  ========================================================= */
+
+  historySearch
+    ?.addEventListener(
+      "input",
+      () => {
+
+        if (
+          state.currentLevel ===
+          "DIVISIONS"
+        ) {
+
+          renderDivisions();
+        }
+
+        else if (
+          state.currentLevel ===
+          "STATIONS"
+        ) {
+
+          renderStations();
+        }
       }
     );
 
-
-  if (log) {
-
-    return getAuditUserName(
-      log
+  historyBackButton
+    ?.addEventListener(
+      "click",
+      handleBack
     );
 
-  }
+  /* =========================================================
+     INITIALISE
+  ========================================================= */
 
+  async function initialiseHistory() {
 
-  return "—";
+    try {
 
-}
-
-
-/* =========================================================
-   OFFICER DISPLAY NAME
-========================================================= */
-
-function getOfficerDisplayName(
-  approval
-) {
-
-  const name =
-    approval.officer_name ||
-    "Authorized Officer";
-
-
-  if (
-    approval.officer_designation
-  ) {
-
-    return (
-      `${name} (${approval.officer_designation})`
-    );
-
-  }
-
-
-  return name;
-
-}
-
-
-/* =========================================================
-   AUDIT USER NAME
-========================================================= */
-
-function getAuditUserName(
-  record
-) {
-
-  const name =
-    record.user_name ||
-    "Authorized User";
-
-
-  if (
-    record.user_designation
-  ) {
-
-    return (
-      `${name} (${record.user_designation})`
-    );
-
-  }
-
-
-  return name;
-
-}
-
-
-/* =========================================================
-   VERSION LABEL
-========================================================= */
-
-function getVersionDisplay(
-  version
-) {
-
-  if (
-    version.version_label
-  ) {
-
-    return version.version_label;
-
-  }
-
-
-  return (
-    `V${Number(
-      version.version_number ||
-      0
-    )}`
-  );
-
-}
-
-
-/* =========================================================
-   STATION DISPLAY NAME
-========================================================= */
-
-function getStationDisplayName(
-  station
-) {
-
-  if (!station) {
-
-    return "Unknown Station";
-
-  }
-
-
-  if (
-    station.station_code
-  ) {
-
-    return (
-      `${station.station_name} (${station.station_code})`
-    );
-
-  }
-
-
-  return (
-    station.station_name ||
-    "Unknown Station"
-  );
-
-}
-
-
-/* =========================================================
-   CATEGORY TITLES
-========================================================= */
-
-function getCurrentCategoryTitle() {
-
-  switch (
-    historyState.currentCategory
-  ) {
-
-    case "ALTERATIONS":
-      return "All CTR Alterations";
-
-    case "APPROVALS":
-      return "Approval History";
-
-    case "VERSIONS":
-      return "CTR Version History";
-
-    case "CORRECTIONS":
-      return "Reopened / Corrected CTR";
-
-    default:
-      return "Complete Audit Trail";
-
-  }
-
-}
-
-
-/* =========================================================
-   CATEGORY DESCRIPTIONS
-========================================================= */
-
-function getCurrentCategoryDescription() {
-
-  switch (
-    historyState.currentCategory
-  ) {
-
-    case "ALTERATIONS":
-
-      return (
-        "Complete station-wise CTR alteration record."
+      setStatus(
+        "● Loading..."
       );
 
+      await loadHistoryData();
 
-    case "APPROVALS":
+      const totalRecords =
 
-      return (
-        "Review, return, approval and officer actions recorded during CTR workflow."
+        state
+          .versions
+          .length +
+
+        state
+          .alterations
+          .length;
+
+      setStatus(
+
+        totalRecords >
+        0
+
+          ? "● Records Available"
+
+          : "● No History Yet"
+
       );
 
+      if (
+        !restoreHistoryFromUrl()
+      ) {
 
-    case "VERSIONS":
+        showDivisionLevel();
+      }
+    }
 
-      return (
-        "Baseline, approved, current and superseded CTR versions."
+    catch (
+      error
+    ) {
+
+      console.error(
+        "History initialization error:",
+        error
       );
 
-
-    case "CORRECTIONS":
-
-      return (
-        "CTR records returned or reopened through a controlled correction process."
+      setStatus(
+        "● Load Error",
+        "error"
       );
 
+      if (
+        historyDivisionList
+      ) {
 
-    default:
+        historyDivisionList
+          .innerHTML = `
 
-      return (
-        "Permanent trace of important CTR actions recorded by the system."
-      );
+            <div class="stations-empty-state">
 
+              <strong>
+                Unable to load CTR History
+              </strong>
+
+              <p>
+
+                ${escapeHtml(
+                  error?.message ||
+                  "History data could not be loaded."
+                )}
+
+              </p>
+
+            </div>
+
+          `;
+      }
+    }
   }
 
-}
-
-
-/* =========================================================
-   CLEAR SEARCH
-========================================================= */
-
-function clearHistorySearch() {
-
-  const search =
-    document.getElementById(
-      "historySearch"
-    );
-
-
-  if (search) {
-
-    search.value = "";
-
-  }
-
-}
-
-
-/* =========================================================
-   TOTAL RECORD COUNT
-========================================================= */
-
-function updateTotalRecordCount(
-  count
-) {
-
-  const total =
-    document.querySelector(
-      ".station-count strong"
-    );
-
-
-  if (total) {
-
-    total.textContent =
-      String(count);
-
-  }
-
-}
-
-
-/* =========================================================
-   HERO HISTORY STATUS
-========================================================= */
-
-function updateHistoryHero(
-  count
-) {
-
-  if (!count) {
-
-    setHistoryStatus(
-      "● No Records Yet"
-    );
-
-    return;
-
-  }
-
-
-  setHistoryStatus(
-    count === 1
-      ? "● 1 History Record"
-      : `● ${count} History Records`,
-    "success"
-  );
-
-}
-
-
-/* =========================================================
-   SET HERO STATUS
-========================================================= */
-
-function setHistoryStatus(
-  text,
-  type
-) {
-
-  const status =
-    document.querySelector(
-      ".ctr-hero .hero-status strong"
-    );
-
-
-  if (!status) {
-    return;
-  }
-
-
-  status.textContent =
-    text;
-
+  /* =========================================================
+     START
+  ========================================================= */
 
   if (
-    type ===
-    "success"
+    document.readyState ===
+    "loading"
   ) {
 
-    status.style.color =
-      "#15803d";
+    document
+      .addEventListener(
 
-  }
+        "DOMContentLoaded",
 
-  else if (
-    type ===
-    "error"
-  ) {
+        initialiseHistory,
 
-    status.style.color =
-      "#b91c1c";
+        {
+          once: true
+        }
 
+      );
   }
 
   else {
 
-    status.style.color =
-      "";
-
+    initialiseHistory();
   }
 
-}
-
-
-/* =========================================================
-   RESET SUMMARY
-========================================================= */
-
-function resetHistorySummary() {
-
-  const values =
-    document.querySelectorAll(
-      ".station-summary-grid .summary-card strong"
-    );
-
-
-  values.forEach(
-    function (element) {
-
-      element.textContent =
-        "—";
-
-    }
-  );
-
-}
-
-
-/* =========================================================
-   SCROLL TO SUMMARY
-========================================================= */
-
-function scrollToHistorySummary() {
-
-  const summary =
-    document.querySelector(
-      ".station-summary-grid"
-    );
-
-
-  if (summary) {
-
-    summary.scrollIntoView({
-      behavior: "smooth",
-      block: "center"
-    });
-
-  }
-
-}
-
-
-/* =========================================================
-   ERROR DISPLAY
-========================================================= */
-
-function renderHistoryError(
-  message
-) {
-
-  const page =
-    document.querySelector(
-      ".page-content"
-    );
-
-
-  if (!page) {
-    return;
-  }
-
-
-  const section =
-    document.createElement(
-      "section"
-    );
-
-
-  section.className =
-    "station-info-note";
-
-
-  section.innerHTML =
-    `
-      <strong>
-        History could not be loaded
-      </strong>
-
-      <p>
-        ${escapeHistoryHtml(message)}
-      </p>
-    `;
-
-
-  const hero =
-    page.querySelector(
-      ".ctr-hero"
-    );
-
-
-  if (hero) {
-
-    hero.insertAdjacentElement(
-      "afterend",
-      section
-    );
-
-  }
-
-}
-
-
-/* =========================================================
-   FORMAT STATUS / ACTION TEXT
-========================================================= */
-
-function formatHistoryStatus(
-  value
-) {
-
-  if (!value) {
-    return "—";
-  }
-
-
-  return String(value)
-    .replace(
-      /_/g,
-      " "
-    )
-    .toLowerCase()
-    .replace(
-      /\b\w/g,
-      function (letter) {
-
-        return letter.toUpperCase();
-
-      }
-    );
-
-}
-
-
-/* =========================================================
-   DATE & TIME FORMAT
-========================================================= */
-
-function formatHistoryDateTime(
-  value
-) {
-
-  if (!value) {
-    return "—";
-  }
-
-
-  const date =
-    new Date(value);
-
-
-  if (
-    Number.isNaN(
-      date.getTime()
-    )
-  ) {
-
-    return "—";
-
-  }
-
-
-  return new Intl.DateTimeFormat(
-    "en-IN",
-    {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true
-    }
-  ).format(date);
-
-}
-
-
-/* =========================================================
-   SAFE HTML
-========================================================= */
-
-function escapeHistoryHtml(
-  value
-) {
-
-  return String(
-    value ?? ""
-  )
-
-    .replace(
-      /&/g,
-      "&amp;"
-    )
-
-    .replace(
-      /</g,
-      "&lt;"
-    )
-
-    .replace(
-      />/g,
-      "&gt;"
-    )
-
-    .replace(
-      /"/g,
-      "&quot;"
-    )
-
-    .replace(
-      /'/g,
-      "&#039;"
-    );
-
-}
+})();

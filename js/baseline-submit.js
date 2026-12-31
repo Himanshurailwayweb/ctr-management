@@ -340,7 +340,25 @@
      CAN PREPARE INITIAL CTR
   ===================================================== */
 
+  // Keep the initial workflow separate from alteration submissions.
+  const draftSaveControl = document.getElementById("saveCtrDraft");
+  const draftStatusLabel = document.getElementById("draftSaveStatus");
+  let preparing = false;
+
+  function editingAlteration() {
+    return (typeof isAlterationMode !== "undefined" && isAlterationMode) ||
+      document.body.dataset.ctrMode === "alteration";
+  }
+
   function canPrepareInitialCtr() {
+    if (preparing || editingAlteration() || draftSaveControl?.disabled) {
+      return false;
+    }
+
+    if (typeof canEditCurrentStationDraft === "function" &&
+        !canEditCurrentStationDraft()) {
+      return false;
+    }
 
     const stationId =
       getCurrentStationId();
@@ -408,6 +426,18 @@
   ===================================================== */
 
   function updateSubmitButtonState() {
+    if (preparing) return;
+    const ready = canPrepareInitialCtr() && getCurrentStationStatus()==="DRAFT" &&
+      typeof initialDrawingSaved==="function" && initialDrawingSaved() &&
+      !window.CTR_PENDING_REVIEW?.();
+    submitButton.style.display = ready ? "" : "none";
+
+
+    if (editingAlteration()) {
+      if (!submitButton.hidden) submitButton.hidden = true;
+      submitButton.disabled = true;
+      return;
+    }
 
     const stationStatus =
       getCurrentStationStatus();
@@ -476,7 +506,7 @@
 
 
       submitButton.textContent =
-        "Save Draft First";
+        "Prepare Initial CTR Workflow";
 
 
       return;
@@ -815,7 +845,7 @@
     const pdfResult =
       await window
         .CTR_PDF_GENERATOR
-        .generateBlob();
+        .generateBlob({controlled:true,publishEvent:false,workflowId});
 
 
     if (
@@ -883,6 +913,8 @@
       "Registering Initial CTR...";
 
 
+    await assertCurrentDraft();
+    if (!initialDrawingSaved()) throw Error("Drawing changed. Save the latest draft before preparing again.");
     const registrationResult =
       await registerGeneratedInitialCtrPdf(
         client,
@@ -892,10 +924,7 @@
       );
 
 
-    console.log(
-      "INITIAL CTR PDF REGISTRATION:",
-      registrationResult
-    );
+    if (registrationResult===false || registrationResult?.success===false) throw Error("Could not register the controlled PDF.");
 
 
     return {
@@ -928,6 +957,7 @@
   ===================================================== */
 
   async function submitBaseline() {
+    if (preparing || editingAlteration() || draftSaveControl?.disabled) return;
 
     const client =
       getSupabaseClient();
@@ -1026,13 +1056,20 @@
        CONFIRMATION
     =================================================== */
 
+    if (typeof initialDrawingSaved === "function" && !initialDrawingSaved()) {
+      window.alert("Save Draft before preparing this drawing for approval.");
+      return;
+    }
+
+    if(window.CTR_PENDING_REVIEW?.()){alert("Complete the imported drawing review first.");return}
+    const savedKey=stationDrawingKey();
     const confirmed =
       window.confirm(
         "Prepare Initial CTR Workflow?\n\n" +
 
-        "This will create the controlled approval route for this station.\n\n" +
+        "This creates the route and registers the saved CTR as a private PDF.\n\n" +
 
-        "The CTR will remain at the Preparation stage until the controlled PDF is digitally signed and forwarded.\n\n" +
+        "The preparer reviews the PDF before forwarding. Officers sign at their assigned stages.\n\n" +
 
         "No Final Approval will occur at this stage."
       );
@@ -1044,6 +1081,8 @@
 
     }
 
+
+    preparing = true;
 
     const originalText =
       submitButton.textContent;
@@ -1065,6 +1104,7 @@
     try {
 
 
+      await assertCurrentDraft();
       /* =================================================
          CREATE DYNAMIC WORKFLOW
 
@@ -1074,18 +1114,15 @@
          from the configured approval route.
       ================================================= */
 
-      const {
-        data,
-        error
-      } =
-        await client.rpc(
-          "prepare_initial_ctr_workflow",
-          {
-            p_station_id:
-              stationId
-          }
-        );
-
+      const {data:active,error:lookupError}=await client.from("ctr_workflows")
+        .select("id,current_step_order,workflow_status,alteration_id")
+        .eq("station_id",stationId).eq("workflow_type","BASELINE").eq("is_closed",false).maybeSingle();
+      if(lookupError)throw lookupError;
+      if(active&&(active.alteration_id||active.workflow_status!=="PREPARATION"||Number(active.current_step_order)!==1))
+        throw Error("This workflow has already advanced. Open Pending Approvals.");
+      const {data,error}=active
+        ? {data:{success:true,workflow_id:active.id},error:null}
+        : await client.rpc("prepare_initial_ctr_workflow",{p_station_id:stationId});
 
       if (error) {
 
@@ -1126,44 +1163,55 @@
       }
 
 
-      /* =================================================
-         IMPORTANT WORKFLOW RULE
-
-         Do NOT:
-         - change station to UNDER_APPROVAL here
-         - lock station builder here
-         - change draft to READY_FOR_Initial CTR here
-
-         Those actions happen only when the preparer
-         digitally signs and forwards the first controlled
-         document.
-      ================================================= */
-
-      setWorkflowMessage(
-        "Initial CTR workflow prepared — controlled PDF and digital signing pending."
-      );
-
-
-      submitButton.textContent =
-        "Workflow Prepared";
-
-
-      submitButton.disabled =
-        true;
-
-
-      /*
-         Go to the controlled signing workspace.
-
-         Current document may initially be empty.
-
-         The next development step will generate the
-         canonical CTR PDF, upload it to private storage,
-         calculate SHA-256 and register it using:
-
-         register_ctr_generated_pdf()
-      */
-
+      const saved=()=>initialDrawingSaved() && stationDrawingKey()===savedKey;
+      async function readPreparation(){
+        const {data:w,error}=await client.from("ctr_workflows")
+          .select("id,station_id,alteration_id,current_step_order,workflow_status,is_closed,current_document_id")
+          .eq("id",workflowId).eq("station_id",stationId).maybeSingle();
+        if(error)throw error;
+        if(!w||w.id!==workflowId||w.station_id!==stationId||w.alteration_id||w.is_closed||
+           Number(w.current_step_order)!==1||w.workflow_status!=="PREPARATION")
+          throw Error("The route is no longer in initial preparation. Check Pending Approvals.");
+        const {data:ws,error:wsError}=await client.rpc("get_ctr_signing_workspace",{p_workflow_id:workflowId});
+        if(wsError)throw wsError;
+        if(!ws || ws.is_current_holder!==true || ws.current_step?.step_type!=="PREPARER" ||
+           ws.alteration_id || (ws.station_id && ws.station_id!==stationId) ||
+           (ws.workflow_id && ws.workflow_id!==workflowId) ||
+           (ws.current_document?.document_id||null)!==(w.current_document_id||null))
+          throw Error("Unable to confirm the assigned preparer and current document. Check Pending Approvals.");
+        if(Number(ws.total_steps)>6)throw Error("The signer supports a maximum of five officers.");
+        const pdf=ws.current_document;
+        const entry=ws.document_chain?.find(item=>item.document_id===pdf?.document_id);
+        return pdf && {...pdf,created_at:entry?.created_at??pdf.created_at};
+      }
+      let doc=await readPreparation();
+      if(doc?.document_id&&doc.created_at){
+        const {data:draft,error:readError}=await client.from("ctr_drafts")
+          .select("updated_at").eq("station_id",stationId).maybeSingle();
+        if(readError)throw readError;
+        if(!Number.isFinite(Date.parse(draft?.updated_at))||!Number.isFinite(Date.parse(doc.created_at)))
+          throw Error("Could not verify the saved draft date.");
+        if(Date.parse(draft.updated_at)>Date.parse(doc.created_at)){
+          if(!window.confirm("Your saved drawing is newer than this PDF. Generate a new PDF for review?"))
+            throw Error("Existing PDF kept. Generate a fresh PDF before forwarding.");
+          await assertCurrentDraft();
+          doc=null;
+        }
+      }
+      if(!saved())throw Error("Drawing changed. Save Draft and try again.");
+      if(!doc?.document_id){
+        const result=await generateAndRegisterInitialCtrPdf(client,workflowId);
+        doc=await readPreparation();
+        if(!doc?.document_id||(doc.sha256??doc.document_sha256)!==result.documentSha256||doc.storage_path!==result.storagePath)
+          throw Error("Could not confirm the registered PDF. Check Pending Approvals before retrying.");
+      }else if(!window.confirm("This route already contains a PDF. Open that PDF for comparison with your draft? No new PDF will be registered.")){
+        throw Error("Existing PDF kept. Review the current document before forwarding.");
+      }
+      if(!saved()||doc.document_type!=="GENERATED"||!doc.storage_path)
+        throw Error("Verify the latest draft and PDF in Pending Approvals. Nothing was forwarded.");
+      setWorkflowMessage("PDF registered. Review the document before forwarding.");
+      submitButton.textContent="Open review";
+      submitButton.disabled=true;
       window.setTimeout(
         function () {
 
@@ -1214,12 +1262,9 @@
       );
 
 
+      preparing = false;
       submitButton.textContent =
         originalText;
-
-
-      submitButton.disabled =
-        false;
 
 
       updateSubmitButtonState();
@@ -1239,65 +1284,38 @@
   );
 
 
-  /* =====================================================
-     KEEP BUTTON SYNCHRONIZED WITH STATION.JS
+  // The station editor saves asynchronously and may stay open for hours.
+  // Listen for the real save and access updates even after the first 10s.
+  // Never decide permissions from the label displayed to the user.
+  if (typeof MutationObserver === "function") {
+    const observer = new MutationObserver(updateSubmitButtonState);
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["data-station-edit-mode", "data-ctr-mode"]
+    });
+    if (draftSaveControl) {
+      observer.observe(draftSaveControl, {
+        attributes: true, attributeFilter: ["disabled"]
+      });
+    }
+    if (draftStatusLabel) {
+      observer.observe(draftStatusLabel, { childList: true, characterData: true, subtree: true });
+    }
+    // station.js updates visibility on access changes, including alterations.
+    // Observe this one attribute only so that the label cannot trigger a loop.
+    observer.observe(submitButton, { attributes: true, attributeFilter: ["hidden"] });
+  }
 
-     station.js may finish loading the workflow status after
-     this file has already executed.
-  ===================================================== */
+  for (const eventName of [
+    "ctr-access-ready", "ctr-station-status-changed", "ctr-draft-saved"
+  ]) {
+    window.addEventListener(eventName, updateSubmitButtonState);
+  }
 
-  let statusCheckCount =
-    0;
-
-
-  const statusCheckTimer =
-    window.setInterval(
-      function () {
-
-        statusCheckCount +=
-          1;
-
-
-        updateSubmitButtonState();
-
-
-        /*
-           Stop after approximately 10 seconds.
-        */
-
-        if (
-          statusCheckCount >=
-          20
-        ) {
-
-          window.clearInterval(
-            statusCheckTimer
-          );
-
-        }
-
-      },
-      500
-    );
-
-
-  /* =====================================================
-     OPTIONAL EVENT SUPPORT
-
-     Harmless if station.js does not emit these events.
-  ===================================================== */
-
-  window.addEventListener(
-    "ctr-station-status-changed",
-    updateSubmitButtonState
-  );
-
-
-  window.addEventListener(
-    "ctr-draft-saved",
-    updateSubmitButtonState
-  );
-
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) preparing = false;
+    updateSubmitButtonState();
+  });
 
   /* =====================================================
      INITIAL STATE

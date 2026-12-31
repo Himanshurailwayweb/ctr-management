@@ -4829,3 +4829,762 @@ body[data-station-edit-mode="view"]
   color: #0b2f5b;
   font-weight: 700;
 }
+/* =========================================================
+   CTR HISTORY
+   CLEAN PROFESSIONAL UI
+========================================================= */
+
+.history-page {
+  padding-bottom: 45px;
+}
+
+
+/* ---------------------------------------------------------
+   SEARCH TOOLBAR
+--------------------------------------------------------- */
+
+.history-search-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 24px;
+
+  margin: 24px 0 28px;
+  padding: 18px 20px;
+
+  background: #ffffff;
+
+  border: 1px solid #d7e0e9;
+  border-radius: 11px;
+
+  box-shadow:
+    0 2px 8px rgba(15, 43, 77, 0.04);
+}
+
+
+.history-search-main {
+  flex: 1;
+  max-width: 520px;
+}
+
+
+.history-search-main label {
+  display: block;
+
+  margin-bottom: 8px;
+
+  color: #38536f;
+
+  font-size: 11px;
+  font-weight: 700;
+
+  letter-spacing: 0.2px;
+}
+
+
+.history-search-input {
+  display: block;
+
+  width: 100%;
+  height: 44px;
+
+  box-sizing: border-box;
+
+  padding: 0 14px;
+
+  border: 1px solid #c8d4e0;
+  border-radius: 7px;
+
+  background: #ffffff;
+
+  color: #102b4a;
+
+  font-family: inherit;
+  font-size: 13px;
+
+  outline: none;
+
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+
+.history-search-input::placeholder {
+  color: #8c9aad;
+}
+
+
+.history-search-input:focus {
+  border-color: #2463a3;
+
+  box-shadow:
+    0 0 0 3px rgba(36, 99, 163, 0.09);
+}
+
+
+/* Remove browser search decoration */
+
+.history-search-input::-webkit-search-decoration,
+.history-search-input::-webkit-search-cancel-button,
+.history-search-input::-webkit-search-results-button,
+.history-search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+}
+
+
+/* ---------------------------------------------------------
+   COUNT
+--------------------------------------------------------- */
+
+.history-result-count {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+
+  min-width: 105px;
+  min-height: 56px;
+
+  padding-left: 24px;
+
+  border-left: 1px solid #dde5ed;
+}
+
+
+.history-result-count span {
+  margin-bottom: 5px;
+
+  color: #718297;
+
+  font-size: 9px;
+  font-weight: 700;
+
+  letter-spacing: 1px;
+}
+
+
+.history-result-count strong {
+  color: #0c315b;
+
+  font-size: 22px;
+}
+
+
+/* ---------------------------------------------------------
+   NAVIGATION
+--------------------------------------------------------- */
+
+.history-navigation {
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 18px;
+
+  margin: 20px 0;
+
+  padding: 12px 15px;
+
+  background: #ffffff;
+
+  border: 1px solid #dbe3eb;
+  border-radius: 9px;
+}
+
+
+.history-current-selection {
+  text-align: right;
+}
+
+
+.history-current-selection span {
+  display: block;
+
+  margin-bottom: 3px;
+
+  color: #758598;
+
+  font-size: 9px;
+  font-weight: 700;
+
+  letter-spacing: 0.8px;
+}
+
+
+.history-current-selection strong {
+  color: #163b62;
+
+  font-size: 13px;
+}
+
+
+/* ---------------------------------------------------------
+   SECTION
+--------------------------------------------------------- */
+
+.history-level-section {
+  margin-top: 4px;
+}
+
+
+.history-module-heading {
+  margin-bottom: 17px;
+}
+
+
+.history-section-eyebrow {
+  display: block;
+
+  margin-bottom: 6px;
+
+  color: #3472ad;
+
+  font-size: 9px;
+  font-weight: 700;
+
+  letter-spacing: 1px;
+}
+
+
+/* ---------------------------------------------------------
+   CARDS
+--------------------------------------------------------- */
+
+.history-level-section
+.station-list-grid {
+  align-items: stretch;
+}
+
+
+.history-level-section
+.station-management-card {
+  display: flex;
+  flex-direction: column;
+
+  height: 100%;
+}
+
+
+.history-level-section
+.station-card-details {
+  flex: 1;
+}
+
+
+.history-level-section
+.station-card-actions {
+  margin-top: auto;
+}
+
+
+/* ---------------------------------------------------------
+   STATION DETAIL
+--------------------------------------------------------- */
+
+.history-station-hero {
+  margin-top: 20px;
+}
+
+
+.history-summary-grid {
+  margin-top: 18px;
+  margin-bottom: 22px;
+}
+
+
+.history-record-section {
+  margin-top: 22px;
+}
+
+
+.history-record-list {
+  display: grid;
+  gap: 15px;
+}
+
+
+/* ---------------------------------------------------------
+   VERSION ACTION BUTTONS
+--------------------------------------------------------- */
+
+.history-record-list
+.station-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+
+  flex-wrap: wrap;
+
+  gap: 9px;
+}
+
+
+/* ---------------------------------------------------------
+   RESPONSIVE
+--------------------------------------------------------- */
+
+@media (max-width: 850px) {
+
+  .history-search-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+
+  .history-search-main {
+    max-width: none;
+  }
+
+
+  .history-result-count {
+    flex-direction: row;
+
+    justify-content: space-between;
+
+    min-height: auto;
+
+    padding: 14px 0 0;
+
+    border-left: 0;
+    border-top: 1px solid #dde5ed;
+  }
+
+
+  .history-result-count span {
+    margin: 0;
+  }
+
+
+  .history-navigation {
+    align-items: flex-start;
+  }
+
+}
+/* =========================================================
+   ADMINISTRATION MANAGEMENT
+========================================================= */
+
+.admin-assignment-form {
+  display: grid;
+
+  grid-template-columns:
+    minmax(240px, 2fr)
+    minmax(180px, 1fr)
+    minmax(170px, 1fr)
+    auto;
+
+  gap: 14px;
+
+  align-items: end;
+
+  padding: 18px;
+
+  background: #f8fafc;
+
+  border: 1px solid #dae4ee;
+
+  border-radius: 10px;
+}
+
+
+.admin-field label {
+  display: block;
+
+  margin-bottom: 7px;
+
+  color: #536a82;
+
+  font-size: 10px;
+
+  font-weight: 700;
+
+  letter-spacing: .4px;
+}
+
+
+.admin-field select,
+.admin-route-user select {
+  width: 100%;
+
+  height: 42px;
+
+  box-sizing: border-box;
+
+  padding: 0 11px;
+
+  background: #fff;
+
+  border: 1px solid #cbd7e3;
+
+  border-radius: 7px;
+
+  color: #173653;
+
+  font-family: inherit;
+
+  font-size: 12px;
+
+  outline: none;
+}
+
+
+.admin-field select:focus,
+.admin-route-user select:focus {
+  border-color: #2463a3;
+
+  box-shadow:
+    0 0 0 3px
+    rgba(36, 99, 163, .08);
+}
+
+
+.admin-field-action {
+  display: flex;
+}
+
+
+.admin-assignment-message {
+  min-height: 20px;
+
+  margin-top: 10px;
+
+  font-size: 11px;
+
+  font-weight: 600;
+}
+
+
+/* =========================================================
+   USER ROLE LIST
+========================================================= */
+
+.admin-role-list {
+  display: flex;
+
+  flex-direction: column;
+
+  gap: 8px;
+
+  padding: 0 17px 17px;
+}
+
+
+.admin-role-row {
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 10px;
+
+  padding: 9px 10px;
+
+  background: #f8fafc;
+
+  border: 1px solid #e1e8ef;
+
+  border-radius: 7px;
+}
+
+
+.admin-remove-role {
+  padding: 6px 10px;
+
+  border: 1px solid #e3abab;
+
+  border-radius: 6px;
+
+  background: #fff7f7;
+
+  color: #9f2929;
+
+  cursor: pointer;
+
+  font-size: 10px;
+
+  font-weight: 700;
+}
+
+
+.admin-remove-role:hover {
+  background: #feecec;
+}
+
+
+/* =========================================================
+   APPROVAL ROUTE
+========================================================= */
+
+.admin-route-info {
+  margin-bottom: 15px;
+
+  padding: 14px 16px;
+
+  background: #f8fafc;
+
+  border: 1px solid #dbe4ed;
+
+  border-radius: 8px;
+}
+
+
+.admin-route-info strong {
+  display: block;
+
+  margin-bottom: 4px;
+
+  color: #143c65;
+
+  font-size: 13px;
+}
+
+
+.admin-route-info span,
+.admin-route-info p {
+  color: #718298;
+
+  font-size: 11px;
+}
+
+
+.admin-approval-steps {
+  display: grid;
+
+  gap: 10px;
+}
+
+
+.admin-route-step {
+  display: grid;
+
+  grid-template-columns:
+    42px
+    minmax(180px, 1fr)
+    minmax(260px, 1.5fr)
+    auto;
+
+  align-items: center;
+
+  gap: 13px;
+
+  padding: 14px;
+
+  background: #fff;
+
+  border: 1px solid #dbe4ed;
+
+  border-radius: 9px;
+}
+
+
+.admin-route-order {
+  display: flex;
+
+  align-items: center;
+
+  justify-content: center;
+
+  width: 34px;
+
+  height: 34px;
+
+  border-radius: 50%;
+
+  background: #123d6a;
+
+  color: #fff;
+
+  font-size: 12px;
+
+  font-weight: 700;
+}
+
+
+.admin-route-step-info span {
+  display: block;
+
+  margin-bottom: 3px;
+
+  color: #6e8094;
+
+  font-size: 9px;
+
+  font-weight: 700;
+
+  letter-spacing: .6px;
+}
+
+
+.admin-route-step-info strong {
+  display: block;
+
+  color: #163853;
+
+  font-size: 12px;
+}
+
+
+.admin-route-step-info small {
+  display: block;
+
+  margin-top: 4px;
+
+  color: #78899b;
+
+  font-size: 10px;
+}
+
+
+@media (max-width: 950px) {
+
+  .admin-assignment-form {
+    grid-template-columns: 1fr;
+  }
+
+
+  .admin-route-step {
+    grid-template-columns:
+      42px
+      1fr;
+  }
+
+
+  .admin-route-user,
+  .admin-route-step > div:last-child {
+    grid-column:
+      2;
+  }
+
+}
+/* =========================================================
+   ADD REVIEW OFFICER
+========================================================= */
+
+.admin-add-review-box {
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 20px;
+
+  margin: 16px 0 8px;
+
+  padding: 16px 18px;
+
+  background: #f8fafc;
+
+  border: 1px solid #d9e3ed;
+
+  border-radius: 9px;
+}
+
+
+.admin-add-review-box strong {
+  display: block;
+
+  color: #163b61;
+
+  font-size: 13px;
+}
+
+
+.admin-add-review-box p {
+  margin: 5px 0 0;
+
+  color: #73859a;
+
+  font-size: 10px;
+}
+
+
+.admin-add-review-controls {
+  display: flex;
+
+  align-items: center;
+
+  gap: 10px;
+
+  min-width: 430px;
+}
+
+
+.admin-add-review-controls select {
+  flex: 1;
+
+  height: 42px;
+
+  padding: 0 11px;
+
+  background: #ffffff;
+
+  border: 1px solid #cbd7e3;
+
+  border-radius: 7px;
+
+  color: #173653;
+
+  font-family: inherit;
+
+  font-size: 12px;
+
+  outline: none;
+}
+
+
+.admin-route-actions {
+  display: flex;
+
+  align-items: center;
+
+  gap: 7px;
+}
+
+
+.admin-remove-route-step {
+  height: 38px;
+
+  padding: 0 12px;
+
+  border: 1px solid #e3abab;
+
+  border-radius: 6px;
+
+  background: #fff7f7;
+
+  color: #9f2929;
+
+  cursor: pointer;
+
+  font-size: 10px;
+
+  font-weight: 700;
+}
+
+
+.admin-remove-route-step:hover {
+  background: #feecec;
+}
+
+
+@media (max-width: 900px) {
+
+  .admin-add-review-box {
+    flex-direction: column;
+
+    align-items: stretch;
+  }
+
+
+  .admin-add-review-controls {
+    min-width: 0;
+
+    flex-direction: column;
+
+    align-items: stretch;
+  }
+
+}

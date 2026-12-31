@@ -1,19 +1,7 @@
 /* =========================================================
    CTR MANAGEMENT SYSTEM
-   PENDING APPROVALS / WORKFLOW INBOX
-
-   DATABASE RPC:
-   public.list_ctr_workflow_inbox()
-
-   ACTIONS:
-   - Open CTR
-   - Digital Sign & Forward
-   - Write Back
-   - Withdraw Forwarding
-   - Digital Sign & Final Approve
-
-   IMPORTANT:
-   No fake digital signature is generated here.
+   PENDING APPROVALS
+   COMPLETE STABLE VERSION
 ========================================================= */
 
 (() => {
@@ -22,7 +10,7 @@
 
 
   /* =====================================================
-     ELEMENTS
+     DOM
   ===================================================== */
 
   const workflowInboxList =
@@ -30,42 +18,35 @@
       "workflowInboxList"
     );
 
-
   const workflowInboxSearch =
     document.getElementById(
       "workflowInboxSearch"
     );
-
 
   const refreshWorkflowInbox =
     document.getElementById(
       "refreshWorkflowInbox"
     );
 
-
   const workflowInboxStatus =
     document.getElementById(
       "workflowInboxStatus"
     );
-
 
   const myActionCount =
     document.getElementById(
       "myActionCount"
     );
 
-
   const forwardedByMeCount =
     document.getElementById(
       "forwardedByMeCount"
     );
 
-
   const monitoringWorkflowCount =
     document.getElementById(
       "monitoringWorkflowCount"
     );
-
 
   const activeWorkflowCount =
     document.getElementById(
@@ -83,47 +64,19 @@
 
 
   /* =====================================================
-     SAFE HTML
+     BASIC HELPERS
   ===================================================== */
 
   function escapeHtml(value) {
 
-    if (
-      value === null ||
-      value === undefined
-    ) {
-
-      return "";
-
-    }
-
-
-    return String(value)
-
-      .replaceAll(
-        "&",
-        "&amp;"
-      )
-
-      .replaceAll(
-        "<",
-        "&lt;"
-      )
-
-      .replaceAll(
-        ">",
-        "&gt;"
-      )
-
-      .replaceAll(
-        '"',
-        "&quot;"
-      )
-
-      .replaceAll(
-        "'",
-        "&#039;"
-      );
+    return String(
+      value ?? ""
+    )
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
 
   }
 
@@ -143,15 +96,10 @@
 
     }
 
-
     return String(value).trim();
 
   }
 
-
-  /* =====================================================
-     DATE
-  ===================================================== */
 
   function formatDateTime(value) {
 
@@ -161,10 +109,8 @@
 
     }
 
-
     const date =
       new Date(value);
-
 
     if (
       Number.isNaN(
@@ -176,11 +122,9 @@
 
     }
 
-
     return date.toLocaleString(
       "en-IN",
       {
-
         day:
           "2-digit",
 
@@ -195,7 +139,6 @@
 
         minute:
           "2-digit"
-
       }
     );
 
@@ -227,7 +170,7 @@
     catch (error) {
 
       console.warn(
-        "Supabase client check:",
+        "Supabase check:",
         error
       );
 
@@ -286,10 +229,7 @@
 
 
   /* =====================================================
-     PROMISE TIMEOUT
-
-     Prevents page from staying on
-     "Loading CTR workflow..." forever.
+     RPC TIMEOUT
   ===================================================== */
 
   function timeoutResult(
@@ -303,17 +243,12 @@
           () => {
 
             resolve({
-
-              data:
-                null,
+              data: null,
 
               error: {
-
                 message:
                   "CTR workflow request timed out."
-
               }
-
             });
 
           },
@@ -326,14 +261,20 @@
   }
 
 
+  function actionConfirmed(data) {
+    const value=Array.isArray(data) && data.length===1 ? data[0] : data;
+    return value?.success!==false && value?.ok!==false &&
+      (value===true || value?.success===true || value?.ok===true);
+  }
+
   async function rpcWithTimeout(
     client,
     functionName,
     parameters,
-    milliseconds = 8000
+    milliseconds = 7000
   ) {
 
-    return await Promise.race([
+    return Promise.race([
 
       client.rpc(
         functionName,
@@ -433,30 +374,73 @@
 
 
   /* =====================================================
-     SIGNING WORKSPACE
+     PAGE TEXT
   ===================================================== */
 
-  function openSigningWorkspace(
-    workflowId
-  ) {
+  function cleanPageWording() {
 
-    if (!workflowId) {
-
-      showStatus(
-        "Workflow ID is missing. Unable to open Digital Signing.",
-        "error"
+    const heroStatus =
+      document.querySelector(
+        ".ctr-hero .hero-status strong"
       );
 
-      return;
+
+    if (heroStatus) {
+
+      heroStatus.textContent =
+        "● Active Workflow";
+
+    }
+
+  }
+
+
+  /* =====================================================
+     STAGE
+  ===================================================== */
+
+  function getStageName(record) {
+
+    const type =
+      String(
+        record.current_step_type ||
+        ""
+      )
+        .trim()
+        .toUpperCase();
+
+
+    if (
+      type ===
+      "PREPARER"
+    ) {
+
+      return "Preparation";
 
     }
 
 
-    window.location.href =
-      "workflow-sign.html?workflow=" +
-      encodeURIComponent(
-        workflowId
-      );
+    if (
+      type ===
+      "FINAL_APPROVAL"
+    ) {
+
+      return "Final Approval";
+
+    }
+
+
+    if (
+      type ===
+      "APPROVAL"
+    ) {
+
+      return "Approval";
+
+    }
+
+
+    return "Officer Review";
 
   }
 
@@ -528,7 +512,7 @@
 
 
   /* =====================================================
-     LOADING / EMPTY
+     LOADING
   ===================================================== */
 
   function renderLoading() {
@@ -545,11 +529,11 @@
         <div class="workflow-empty">
 
           <strong>
-            Loading CTR workflow...
+            Loading pending approvals...
           </strong>
 
           <p>
-            Reading authorized pending workflow records.
+            Reading authorized workflow records.
           </p>
 
         </div>
@@ -577,10 +561,8 @@
 
             ${
               searchActive
-
-                ? "No matching workflow found."
-
-                : "No pending CTR workflow."
+                ? "No matching approval found."
+                : "No pending approval."
             }
 
           </strong>
@@ -589,10 +571,8 @@
 
             ${
               searchActive
-
-                ? "Try another station, officer or CTR record."
-
-                : "CTR records requiring review or forwarding will appear here."
+                ? "Try another station or CTR record."
+                : "CTR records requiring action will appear here."
             }
 
           </p>
@@ -604,18 +584,13 @@
 
 
   /* =====================================================
-     RELATION CHIP
+     RELATION
   ===================================================== */
 
   function relationChip(record) {
 
-    const relation =
-      record.task_relation ||
-      "MONITORING";
-
-
     if (
-      relation ===
+      record.task_relation ===
       "CURRENT"
     ) {
 
@@ -629,7 +604,7 @@
 
 
     if (
-      relation ===
+      record.task_relation ===
       "FORWARDED"
     ) {
 
@@ -652,114 +627,66 @@
 
 
   /* =====================================================
-     WORKFLOW STAGE
-  ===================================================== */
-
-  function getStageName(record) {
-
-    if (
-      record.current_step_type ===
-      "PREPARER"
-    ) {
-
-      return "Preparation";
-
-    }
-
-
-    if (
-      record.current_step_type ===
-      "FINAL_APPROVAL"
-    ) {
-
-      return "Final Approval";
-
-    }
-
-
-    return "Officer Review";
-
-  }
-
-
-  /* =====================================================
-     OPEN CTR URL
-
-     Supports normal baseline workflow and future
-     alteration workflow using same inbox.
-  ===================================================== */
-
-  function getCtrOpenUrl(
-    record
-  ) {
-
-    const stationId =
-      encodeURIComponent(
-        record.station_id || ""
-      );
-
-
-    if (
-      record.alteration_id
-    ) {
-
-      return (
-        "station.html?id=" +
-        stationId +
-        "&alteration=" +
-        encodeURIComponent(
-          record.alteration_id
-        ) +
-        "&mode=alteration"
-      );
-
-    }
-
-
-    return (
-      "station.html?id=" +
-      stationId
-    );
-
-  }
-
-
-  /* =====================================================
      ACTION BUTTONS
   ===================================================== */
+
 
   function actionButtons(record) {
 
     const workflowId =
       escapeHtml(
-        record.workflow_id
+        record.workflow_id ||
+        ""
       );
 
 
-    const openUrl =
-      getCtrOpenUrl(
-        record
+    const stationId =
+      escapeHtml(
+        record.station_id ||
+        ""
+      );
+
+
+    const alterationId =
+      escapeHtml(
+        record.alteration_id ||
+        ""
       );
 
 
     const buttons = [];
 
 
+    /* ---------------------------------------------------
+       OPEN CTR DRAWING
+
+       This opens station.html / alteration drawing UI.
+       It does NOT open the workflow PDF.
+    --------------------------------------------------- */
+
     buttons.push(
       `
-        <a
-          href="${openUrl}"
-          title="Open CTR"
+        <button
+          type="button"
+          class="open-ctr-action"
+          data-station-id="${stationId}"
+          data-workflow-id="${workflowId}"
+          data-alteration-id="${alterationId}"
+          title="Open CTR Drawing"
         >
           Open CTR
-        </a>
+        </button>
       `
     );
 
 
+    /* ---------------------------------------------------
+       DIGITAL SIGN + FORWARD
+    --------------------------------------------------- */
+
     if (
-      record.can_sign_and_forward ===
-      true
+      record.can_sign_and_forward === true ||
+      (record.current_step_type==="PREPARER" && !record.alteration_id && record.is_current_holder===true)
     ) {
 
       buttons.push(
@@ -772,7 +699,7 @@
             "
             data-workflow-id="${workflowId}"
           >
-            Digital Sign & Forward
+            ${record.current_step_type==="PREPARER" || Number(record.current_step_order)===1 ? "Review prepared PDF" : "Digital Sign & Forward"}
           </button>
         `
       );
@@ -780,10 +707,61 @@
     }
 
 
+    /* ---------------------------------------------------
+       RETURN / WRITE BACK
+    --------------------------------------------------- */
+
     if (
       record.can_write_back ===
       true
     ) {
+
+      const workflowType =
+        String(
+          record.workflow_type ||
+          ""
+        )
+          .trim()
+          .toUpperCase();
+
+
+      const recordName =
+        String(
+          record.record_name ||
+          ""
+        )
+          .trim()
+          .toLowerCase();
+
+
+      const isAlteration =
+        Boolean(
+          record.alteration_id
+        )
+        ||
+        workflowType ===
+          "ALTERATION"
+        ||
+        workflowType ===
+          "CORRECTION"
+        ||
+        workflowType ===
+          "MODIFICATION"
+        ||
+        recordName.includes(
+          "alteration"
+        )
+        ||
+        recordName.includes(
+          "modification"
+        );
+
+
+      const writeBackLabel =
+        isAlteration
+          ? "Return for Correction"
+          : "Write Back";
+
 
       buttons.push(
         `
@@ -795,13 +773,17 @@
             "
             data-workflow-id="${workflowId}"
           >
-            Write Back
+            ${writeBackLabel}
           </button>
         `
       );
 
     }
 
+
+    /* ---------------------------------------------------
+       FINAL APPROVAL
+    --------------------------------------------------- */
 
     if (
       record.can_final_approve ===
@@ -825,6 +807,10 @@
 
     }
 
+
+    /* ---------------------------------------------------
+       WITHDRAW FORWARDING
+    --------------------------------------------------- */
 
     if (
       record.can_withdraw_forwarding ===
@@ -855,7 +841,7 @@
 
 
   /* =====================================================
-     REGISTER
+     RENDER RECORDS
   ===================================================== */
 
   function renderRecords(records) {
@@ -893,7 +879,6 @@
             index
           ) => {
 
-
             const stationName =
               escapeHtml(
                 displayValue(
@@ -905,7 +890,8 @@
             const stationCode =
               escapeHtml(
                 displayValue(
-                  record.station_code
+                  record.station_code,
+                  ""
                 )
               );
 
@@ -913,7 +899,8 @@
             const division =
               escapeHtml(
                 displayValue(
-                  record.division_name
+                  record.division_name ||
+                  record.division
                 )
               );
 
@@ -936,13 +923,15 @@
               );
 
 
-            const stageName =
+            const stage =
               escapeHtml(
-                getStageName(record)
+                getStageName(
+                  record
+                )
               );
 
 
-            const currentHolder =
+            const holder =
               escapeHtml(
                 displayValue(
                   record.current_assigned_name,
@@ -951,7 +940,7 @@
               );
 
 
-            const currentDesignation =
+            const designation =
               escapeHtml(
                 displayValue(
                   record.current_assigned_designation,
@@ -984,18 +973,22 @@
             return `
               <tr>
 
-                <td class="workflow-sno">
+                <td>
                   ${index + 1}
                 </td>
 
 
-                <td class="workflow-station">
+                <td>
 
-                  ${stationName}
+                  <strong>
+                    ${stationName}
+                  </strong>
 
-                  <span class="workflow-station-code">
-                    ${stationCode}
-                  </span>
+                  ${
+                    stationCode
+                      ? `<small>${stationCode}</small>`
+                      : ""
+                  }
 
                 </td>
 
@@ -1006,13 +999,7 @@
 
                   ${
                     divisionCode
-
-                      ? `
-                        <span class="workflow-subtext">
-                          ${divisionCode}
-                        </span>
-                      `
-
+                      ? `<small>${divisionCode}</small>`
                       : ""
                   }
 
@@ -1021,42 +1008,32 @@
 
                 <td>
 
-                  <span class="workflow-record-name">
+                  <strong>
                     ${recordName}
-                  </span>
+                  </strong>
 
                 </td>
 
 
                 <td>
 
-                  ${stageName}
+                  ${stage}
 
-                  <span class="workflow-subtext">
-
-                    Step
-                    ${currentStep}
-                    of
-                    ${totalSteps}
-
-                  </span>
+                  <small>
+                    Step ${currentStep}
+                    of ${totalSteps}
+                  </small>
 
                 </td>
 
 
                 <td>
 
-                  ${currentHolder}
+                  ${holder}
 
                   ${
-                    currentDesignation
-
-                      ? `
-                        <span class="workflow-subtext">
-                          ${currentDesignation}
-                        </span>
-                      `
-
+                    designation
+                      ? `<small>${designation}</small>`
                       : ""
                   }
 
@@ -1075,14 +1052,13 @@
 
                 <td>
 
-                  <div class="workflow-actions">
+                  <div class="workflow-action-group">
 
                     ${actionButtons(record)}
 
                   </div>
 
                 </td>
-
 
               </tr>
             `;
@@ -1094,49 +1070,31 @@
 
     workflowInboxList.innerHTML =
       `
-        <div class="workflow-register-wrap">
+        <div class="workflow-table-wrap">
 
-          <table class="workflow-register">
+          <table class="workflow-table">
 
             <thead>
 
               <tr>
 
-                <th>
-                  S.No
-                </th>
+                <th>S.NO</th>
 
-                <th>
-                  Station
-                </th>
+                <th>STATION</th>
 
-                <th>
-                  Division
-                </th>
+                <th>DIVISION</th>
 
-                <th>
-                  CTR Record
-                </th>
+                <th>CTR RECORD</th>
 
-                <th>
-                  Current Stage
-                </th>
+                <th>CURRENT STAGE</th>
 
-                <th>
-                  Current Holder
-                </th>
+                <th>CURRENT HOLDER</th>
 
-                <th>
-                  Pending Since
-                </th>
+                <th>PENDING SINCE</th>
 
-                <th>
-                  My Relation
-                </th>
+                <th>MY RELATION</th>
 
-                <th>
-                  Action
-                </th>
+                <th>ACTION</th>
 
               </tr>
 
@@ -1144,18 +1102,13 @@
 
 
             <tbody>
-
               ${rows}
-
             </tbody>
 
           </table>
 
         </div>
       `;
-
-
-    bindActionEvents();
 
   }
 
@@ -1167,11 +1120,13 @@
   function applySearch() {
 
     const query =
-      workflowInboxSearch
-        ?.value
-        ?.trim()
-        ?.toLowerCase() ||
-      "";
+      String(
+        workflowInboxSearch
+          ?.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
 
 
     if (!query) {
@@ -1189,34 +1144,20 @@
       workflowRecords.filter(
         record => {
 
-
-          const text = [
-
-            record.station_name,
-
-            record.station_code,
-
-            record.division_name,
-
-            record.division_code,
-
-            record.record_name,
-
-            record.current_assigned_name,
-
-            record.current_assigned_designation,
-
-            getStageName(record),
-
-            record.task_relation
-
-          ]
-
-            .filter(Boolean)
-
-            .join(" ")
-
-            .toLowerCase();
+          const text =
+            [
+              record.station_name,
+              record.station_code,
+              record.division_name,
+              record.division_code,
+              record.record_name,
+              record.current_assigned_name,
+              record.current_assigned_designation,
+              getStageName(record)
+            ]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase();
 
 
           return text.includes(
@@ -1235,479 +1176,104 @@
 
 
   /* =====================================================
-     REMARK DIALOG
+     OPEN CTR DRAWING
   ===================================================== */
 
-  function ensureRemarkDialog() {
+  function openCtrDrawing(button) {
 
-    let dialog =
-      document.getElementById(
-        "workflowRemarkDialog"
+    const stationId =
+      button.dataset.stationId ||
+      "";
+
+    const workflowId =
+      button.dataset.workflowId ||
+      "";
+
+    const alterationId =
+      button.dataset.alterationId ||
+      "";
+
+
+    if (!stationId) {
+
+      showStatus(
+        "Station ID is missing.",
+        "error"
       );
 
-
-    if (dialog) {
-
-      return dialog;
+      return;
 
     }
 
 
-    const style =
-      document.createElement(
-        "style"
+    let url =
+      "station.html?id=" +
+      encodeURIComponent(
+        stationId
       );
 
 
-    style.textContent =
-      `
-        .workflow-remark-dialog {
+    if (alterationId) {
 
-          width:
-            min(
-              520px,
-              calc(
-                100vw - 30px
-              )
-            );
+      url +=
+        "&alteration=" +
+        encodeURIComponent(
+          alterationId
+        ) +
+        "&mode=alteration";
 
-          padding:
-            0;
+    }
 
-          border:
-            1px solid #bccbd8;
 
-          border-radius:
-            4px;
+    if (workflowId) {
 
-          background:
-            #ffffff;
+      url +=
+        "&workflow=" +
+        encodeURIComponent(
+          workflowId
+        );
 
-          box-shadow:
-            0 20px 60px
-            rgba(
-              24,
-              54,
-              83,
-              0.22
-            );
+    }
 
-        }
 
-
-        .workflow-remark-dialog::backdrop {
-
-          background:
-            rgba(
-              19,
-              39,
-              59,
-              0.42
-            );
-
-        }
-
-
-        .workflow-dialog-head {
-
-          padding:
-            16px 18px;
-
-          border-bottom:
-            1px solid #d9e1e8;
-
-          background:
-            #f4f7fa;
-
-        }
-
-
-        .workflow-dialog-head strong {
-
-          display:
-            block;
-
-          color:
-            #173e6e;
-
-          font-size:
-            14px;
-
-        }
-
-
-        .workflow-dialog-head span {
-
-          display:
-            block;
-
-          margin-top:
-            5px;
-
-          color:
-            #718294;
-
-          font-size:
-            10px;
-
-        }
-
-
-        .workflow-dialog-body {
-
-          padding:
-            18px;
-
-        }
-
-
-        .workflow-dialog-body label {
-
-          display:
-            block;
-
-          margin-bottom:
-            7px;
-
-          color:
-            #415f78;
-
-          font-size:
-            10px;
-
-          font-weight:
-            700;
-
-        }
-
-
-        .workflow-dialog-body textarea {
-
-          width:
-            100%;
-
-          min-height:
-            110px;
-
-          resize:
-            vertical;
-
-          box-sizing:
-            border-box;
-
-          padding:
-            10px;
-
-          border:
-            1px solid #c6d3df;
-
-          border-radius:
-            3px;
-
-          color:
-            #294967;
-
-          font:
-            inherit;
-
-          font-size:
-            11px;
-
-          outline:
-            none;
-
-        }
-
-
-        .workflow-dialog-actions {
-
-          display:
-            flex;
-
-          justify-content:
-            flex-end;
-
-          gap:
-            8px;
-
-          padding:
-            0 18px 18px;
-
-        }
-
-
-        .workflow-dialog-actions button {
-
-          min-height:
-            35px;
-
-          padding:
-            0 13px;
-
-          border:
-            1px solid #bdcad6;
-
-          border-radius:
-            3px;
-
-          background:
-            #ffffff;
-
-          color:
-            #173e6e;
-
-          font-size:
-            10px;
-
-          font-weight:
-            700;
-
-          cursor:
-            pointer;
-
-        }
-
-
-        .workflow-dialog-actions
-        .confirm-workflow-dialog {
-
-          border-color:
-            #345f89;
-
-          background:
-            #173e6e;
-
-          color:
-            #ffffff;
-
-        }
-      `;
-
-
-    document.head.appendChild(
-      style
+    console.log(
+      "OPEN CTR DRAWING:",
+      url
     );
 
 
-    dialog =
-      document.createElement(
-        "dialog"
-      );
-
-
-    dialog.id =
-      "workflowRemarkDialog";
-
-
-    dialog.className =
-      "workflow-remark-dialog";
-
-
-    dialog.innerHTML =
-      `
-        <div class="workflow-dialog-head">
-
-          <strong id="workflowDialogTitle">
-            Workflow Action
-          </strong>
-
-          <span id="workflowDialogDescription">
-            Enter remarks to continue.
-          </span>
-
-        </div>
-
-
-        <div class="workflow-dialog-body">
-
-          <label for="workflowDialogRemarks">
-            Remarks *
-          </label>
-
-          <textarea
-            id="workflowDialogRemarks"
-            placeholder="Enter reason / remarks..."
-          ></textarea>
-
-        </div>
-
-
-        <div class="workflow-dialog-actions">
-
-          <button
-            type="button"
-            id="cancelWorkflowDialog"
-          >
-            Cancel
-          </button>
-
-
-          <button
-            type="button"
-            id="confirmWorkflowDialog"
-            class="confirm-workflow-dialog"
-          >
-            Confirm
-          </button>
-
-        </div>
-      `;
-
-
-    document.body.appendChild(
-      dialog
+    window.location.assign(
+      url
     );
-
-
-    return dialog;
 
   }
 
 
-  async function requestRemarks(
-    title,
-    description
+  /* =====================================================
+     SIGNING WORKSPACE
+  ===================================================== */
+
+  function openSigningWorkspace(
+    workflowId
   ) {
 
-    const dialog =
-      ensureRemarkDialog();
+    if (!workflowId) {
 
-
-    const titleElement =
-      document.getElementById(
-        "workflowDialogTitle"
+      showStatus(
+        "Workflow ID is missing.",
+        "error"
       );
 
+      return;
 
-    const descriptionElement =
-      document.getElementById(
-        "workflowDialogDescription"
+    }
+
+
+    window.location.href =
+      "workflow-sign.html?workflow=" +
+      encodeURIComponent(
+        workflowId
       );
-
-
-    const textarea =
-      document.getElementById(
-        "workflowDialogRemarks"
-      );
-
-
-    const cancelButton =
-      document.getElementById(
-        "cancelWorkflowDialog"
-      );
-
-
-    const confirmButton =
-      document.getElementById(
-        "confirmWorkflowDialog"
-      );
-
-
-    titleElement.textContent =
-      title;
-
-
-    descriptionElement.textContent =
-      description;
-
-
-    textarea.value =
-      "";
-
-
-    return new Promise(
-      resolve => {
-
-
-        function cleanup() {
-
-          cancelButton.removeEventListener(
-            "click",
-            cancel
-          );
-
-
-          confirmButton.removeEventListener(
-            "click",
-            confirm
-          );
-
-
-          dialog.removeEventListener(
-            "cancel",
-            cancel
-          );
-
-        }
-
-
-        function cancel(event) {
-
-          event?.preventDefault();
-
-
-          cleanup();
-
-
-          dialog.close();
-
-
-          resolve(null);
-
-        }
-
-
-        function confirm() {
-
-          const remarks =
-            textarea.value.trim();
-
-
-          if (!remarks) {
-
-            textarea.focus();
-
-            return;
-
-          }
-
-
-          cleanup();
-
-
-          dialog.close();
-
-
-          resolve(remarks);
-
-        }
-
-
-        cancelButton.addEventListener(
-          "click",
-          cancel
-        );
-
-
-        confirmButton.addEventListener(
-          "click",
-          confirm
-        );
-
-
-        dialog.addEventListener(
-          "cancel",
-          cancel
-        );
-
-
-        dialog.showModal();
-
-
-        textarea.focus();
-
-      }
-    );
 
   }
 
@@ -1717,101 +1283,207 @@
   ===================================================== */
 
   async function writeBack(
-    workflowId
-  ) {
+  workflowId
+) {
 
-    const remarks =
-      await requestRemarks(
-
-        "Write Back",
-
-        "Return this CTR to the previous stage for correction. Remarks are compulsory."
-
-      );
-
-
-    if (!remarks) {
-
-      return;
-
-    }
-
-
-    const client =
-      await waitForSupabaseClient();
-
-
-    if (!client) {
-
-      showStatus(
-        "Supabase connection is not available.",
-        "error"
-      );
-
-      return;
-
-    }
-
-
-    showStatus(
-      "Writing CTR back to previous stage..."
+  const record =
+    workflowRecords.find(
+      item =>
+        item.workflow_id ===
+        workflowId
     );
 
 
-    const result =
-      await rpcWithTimeout(
-
-        client,
-
-        "write_back_ctr",
-
-        {
-
-          p_workflow_id:
-            workflowId,
-
-          p_remarks:
-            remarks
-
-        },
-
-        12000
-
-      );
-
-
-    if (result.error) {
-
-      console.error(
-        "Write Back error:",
-        result.error
-      );
-
-
-      showStatus(
-        result.error.message ||
-        "Unable to Write Back CTR.",
-        "error"
-      );
-
-      return;
-
-    }
-
+  if (!record) {
 
     showStatus(
-      "CTR written back successfully.",
-      "success"
+      "Workflow record was not found.",
+      "error"
     );
 
-
-    await loadWorkflowInbox();
+    return;
 
   }
 
 
   /* =====================================================
-     WITHDRAW FORWARDING
+     DETECT ALTERATION
+  ===================================================== */
+
+  const workflowType =
+    String(
+      record.workflow_type ||
+      ""
+    )
+      .trim()
+      .toUpperCase();
+
+
+  const recordName =
+    String(
+      record.record_name ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+
+
+  const isAlteration =
+    Boolean(
+      record.alteration_id
+    )
+    ||
+    workflowType ===
+      "ALTERATION"
+    ||
+    workflowType ===
+      "MODIFICATION"
+    ||
+    recordName.includes(
+      "alteration"
+    )
+    ||
+    recordName.includes(
+      "modification"
+    );
+
+
+  /* =====================================================
+     REMARKS
+  ===================================================== */
+
+  const remarks =
+    await requestRemarks(
+
+      isAlteration
+        ? "Return for Correction"
+        : "Write Back",
+
+      isAlteration
+        ? (
+            "Return this CTR alteration to the creator for correction. " +
+            "The creator will be able to edit the drawing and resubmit it. " +
+            "Remarks are compulsory."
+          )
+        : (
+            "Return this CTR to the previous stage for correction. " +
+            "Remarks are compulsory."
+          )
+
+    );
+
+
+  if (!remarks) {
+
+    return;
+
+  }
+
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    showStatus(
+      "Supabase connection is not available.",
+      "error"
+    );
+
+    return;
+
+  }
+
+
+  /* =====================================================
+     CHOOSE BACKEND ACTION
+  ===================================================== */
+
+  const rpcName =
+    isAlteration
+
+      ? "return_alteration_for_correction"
+
+      : "write_back_ctr";
+
+
+  showStatus(
+
+    isAlteration
+      ? "Returning alteration for correction..."
+      : "Writing CTR back to previous stage..."
+
+  );
+
+
+  const result =
+    await rpcWithTimeout(
+
+      client,
+
+      rpcName,
+
+      {
+        p_workflow_id:
+          workflowId,
+
+        p_remarks:
+          remarks
+      },
+
+      12000
+
+    );
+
+
+  if (result.error) {
+
+    console.error(
+      "Return / Write Back error:",
+      result.error
+    );
+
+
+    showStatus(
+      result.error.message ||
+      (
+        isAlteration
+          ? "Unable to return alteration for correction."
+          : "Unable to Write Back CTR."
+      ),
+      "error"
+    );
+
+    return;
+
+  }
+
+
+  if(!actionConfirmed(result.data)){
+    showStatus(result.data?.message || "Return not confirmed. Refresh Pending Approvals before retrying.","error");
+    return;
+  }
+
+
+  showStatus(
+
+    isAlteration
+      ? "Alteration returned for correction successfully."
+      : "CTR written back successfully.",
+
+    "success"
+
+  );
+
+
+  await loadWorkflowInbox();
+
+}
+
+
+  /* =====================================================
+     WITHDRAW
   ===================================================== */
 
   async function withdrawForwarding(
@@ -1819,16 +1491,15 @@
   ) {
 
     const remarks =
-      await requestRemarks(
-
-        "Withdraw Forwarding",
-
-        "Withdraw the pending forwarding and return the CTR to your previous stage. Remarks are compulsory."
-
+      window.prompt(
+        "Enter withdrawal remarks:"
       );
 
 
-    if (!remarks) {
+    if (
+      !remarks ||
+      !remarks.trim()
+    ) {
 
       return;
 
@@ -1842,7 +1513,7 @@
     if (!client) {
 
       showStatus(
-        "Supabase connection is not available.",
+        "Supabase connection is unavailable.",
         "error"
       );
 
@@ -1852,43 +1523,30 @@
 
 
     showStatus(
-      "Withdrawing CTR forwarding..."
+      "Withdrawing forwarding..."
     );
 
 
     const result =
       await rpcWithTimeout(
-
         client,
-
         "withdraw_ctr_forwarding",
-
         {
-
           p_workflow_id:
             workflowId,
 
           p_remarks:
-            remarks
-
+            remarks.trim()
         },
-
         12000
-
       );
 
 
     if (result.error) {
 
-      console.error(
-        "Withdraw Forwarding error:",
-        result.error
-      );
-
-
       showStatus(
         result.error.message ||
-        "Unable to withdraw forwarding.",
+        "Withdraw failed.",
         "error"
       );
 
@@ -1897,8 +1555,12 @@
     }
 
 
+    if(!actionConfirmed(result.data)){
+      showStatus(result.data?.message || "Withdrawal not confirmed. Refresh Pending Approvals before retrying.","error");
+      return;
+    }
     showStatus(
-      "Forwarding withdrawn successfully.",
+      "Forwarding withdrawn.",
       "success"
     );
 
@@ -1909,108 +1571,103 @@
 
 
   /* =====================================================
-     BUTTON EVENTS
+     DELEGATED ACTION EVENTS
   ===================================================== */
 
-  function bindActionEvents() {
+  workflowInboxList
+    ?.addEventListener(
+      "click",
+      event => {
 
-    workflowInboxList
-      ?.querySelectorAll(
-        ".workflow-write-back"
-      )
-      .forEach(
-        button => {
+        const button =
+          event.target.closest(
+            "button"
+          );
 
-          button.addEventListener(
-            "click",
-            () => {
 
-              writeBack(
-                button.dataset.workflowId
-              );
+        if (!button) {
 
-            }
+          return;
+
+        }
+
+
+        if (
+          button.classList.contains(
+            "open-ctr-action"
+          )
+        ) {
+
+          event.preventDefault();
+
+          openCtrDrawing(
+            button
+          );
+
+          return;
+
+        }
+
+
+        const workflowId =
+          button.dataset.workflowId ||
+          "";
+
+
+        if (
+          button.classList.contains(
+            "sign-forward-action"
+          ) ||
+          button.classList.contains(
+            "final-approve-action"
+          )
+        ) {
+
+          openSigningWorkspace(
+            workflowId
+          );
+
+          return;
+
+        }
+
+
+        if (
+          button.classList.contains(
+            "workflow-write-back"
+          )
+        ) {
+
+          writeBack(
+            workflowId
+          );
+
+          return;
+
+        }
+
+
+        if (
+          button.classList.contains(
+            "workflow-withdraw"
+          )
+        ) {
+
+          withdrawForwarding(
+            workflowId
           );
 
         }
-      );
 
-
-    workflowInboxList
-      ?.querySelectorAll(
-        ".workflow-withdraw"
-      )
-      .forEach(
-        button => {
-
-          button.addEventListener(
-            "click",
-            () => {
-
-              withdrawForwarding(
-                button.dataset.workflowId
-              );
-
-            }
-          );
-
-        }
-      );
-
-
-    workflowInboxList
-      ?.querySelectorAll(
-        ".sign-forward-action"
-      )
-      .forEach(
-        button => {
-
-          button.addEventListener(
-            "click",
-            () => {
-
-              openSigningWorkspace(
-                button.dataset.workflowId
-              );
-
-            }
-          );
-
-        }
-      );
-
-
-    workflowInboxList
-      ?.querySelectorAll(
-        ".final-approve-action"
-      )
-      .forEach(
-        button => {
-
-          button.addEventListener(
-            "click",
-            () => {
-
-              openSigningWorkspace(
-                button.dataset.workflowId
-              );
-
-            }
-          );
-
-        }
-      );
-
-  }
+      }
+    );
 
 
   /* =====================================================
-     AUTH / RPC RETRY CHECK
+     RETRY CHECK
   ===================================================== */
 
-  function shouldRetryWorkflowError(
-    error
-  ) {
+  function shouldRetry(error) {
 
     const message =
       String(
@@ -2022,10 +1679,10 @@
 
     return (
       message.includes(
-        "permission denied"
+        "permission"
       ) ||
       message.includes(
-        "authentication required"
+        "authentication"
       ) ||
       message.includes(
         "jwt"
@@ -2042,14 +1699,7 @@
      LOAD INBOX
 
      IMPORTANT:
-     Do not call getUser/getSession here.
-
-     Supabase restores its browser token automatically.
-     We retry the actual secure RPC while restoration
-     completes.
-
-     Each RPC also has a timeout, so this page can never
-     remain on Loading forever.
+     DO NOT await window.ctrAuthReady here.
   ===================================================== */
 
   async function loadWorkflowInbox() {
@@ -2080,7 +1730,7 @@
 
 
     showStatus(
-      "Loading CTR workflow..."
+      "Loading pending approvals..."
     );
 
 
@@ -2093,7 +1743,7 @@
       if (!client) {
 
         throw new Error(
-          "Supabase connection is not available."
+          "Supabase connection is unavailable."
         );
 
       }
@@ -2114,21 +1764,16 @@
       ) {
 
         console.log(
-          `CTR workflow load attempt ${attempt}/${maxAttempts}`
+          `Workflow load ${attempt}/${maxAttempts}`
         );
 
 
         result =
           await rpcWithTimeout(
-
             client,
-
             "list_ctr_workflow_inbox",
-
             undefined,
-
             6000
-
           );
 
 
@@ -2143,13 +1788,13 @@
 
 
         console.warn(
-          "CTR workflow attempt failed:",
+          "Workflow load failed:",
           result?.error
         );
 
 
         if (
-          !shouldRetryWorkflowError(
+          !shouldRetry(
             result?.error
           )
         ) {
@@ -2168,7 +1813,7 @@
             resolve =>
               setTimeout(
                 resolve,
-                700
+                500
               )
           );
 
@@ -2196,9 +1841,7 @@
         Array.isArray(
           result.data
         )
-
           ? result.data
-
           : [];
 
 
@@ -2221,7 +1864,7 @@
     catch (error) {
 
       console.error(
-        "Unable to load workflow inbox:",
+        "Pending Approvals error:",
         error
       );
 
@@ -2238,7 +1881,7 @@
 
       showStatus(
         error?.message ||
-        "Unable to load CTR workflow.",
+        "Unable to load pending approvals.",
         "error"
       );
 
@@ -2284,16 +1927,21 @@
 
 
   /* =====================================================
-     OPTIONAL DEBUG / MANUAL RELOAD
+     START
   ===================================================== */
+
+  function start() {
+
+    cleanPageWording();
+
+    loadWorkflowInbox();
+
+  }
+
 
   window.reloadCtrWorkflowInbox =
     loadWorkflowInbox;
 
-
-  /* =====================================================
-     START
-  ===================================================== */
 
   if (
     document.readyState ===
@@ -2302,14 +1950,14 @@
 
     document.addEventListener(
       "DOMContentLoaded",
-      loadWorkflowInbox
+      start
     );
 
   }
 
   else {
 
-    loadWorkflowInbox();
+    start();
 
   }
 

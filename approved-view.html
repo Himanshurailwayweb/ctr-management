@@ -2,7 +2,6 @@
 <html lang="en">
 
 <head>
-
   <meta charset="UTF-8">
 
   <meta
@@ -16,55 +15,32 @@
 
   <link
     rel="stylesheet"
-    href="css/ctr.css"
+    href="css/ctr.css?v=ctr-v7.1"
   >
-
+  <link rel="stylesheet" href="css/desk.css?v=ctr-v7.1">
 </head>
 
 
 <body>
 
-
   <div class="app">
-
-
-    <!-- =====================================================
-         SIDEBAR PLACEHOLDER
-         railway-shell.js handles the main navigation/header
-    ====================================================== -->
 
     <aside class="sidebar"></aside>
 
 
-    <!-- =====================================================
-         MAIN CONTENT
-    ====================================================== -->
-
     <main class="main-content">
-
 
       <section class="page-content">
 
 
-        <!-- =================================================
-             BREADCRUMB
-        ================================================== -->
-
         <div class="breadcrumb">
-
           CTR Management /
           Approved CTR / PDFs /
           Approved Version
-
         </div>
 
 
-        <!-- =================================================
-             HERO
-        ================================================== -->
-
         <section class="ctr-hero">
-
 
           <div>
 
@@ -96,13 +72,8 @@
 
           </div>
 
-
         </section>
 
-
-        <!-- =================================================
-             BACK ACTION
-        ================================================== -->
 
         <section
           style="
@@ -122,10 +93,6 @@
         </section>
 
 
-        <!-- =================================================
-             PAGE STATUS
-        ================================================== -->
-
         <section
           id="approvedViewStatus"
           class="approval-status"
@@ -133,12 +100,7 @@
         ></section>
 
 
-        <!-- =================================================
-             RECORD INFORMATION
-        ================================================== -->
-
         <section class="workflow-section">
-
 
           <div class="module-heading">
 
@@ -159,7 +121,6 @@
 
 
           <div class="station-summary-grid">
-
 
             <article class="summary-card">
 
@@ -264,16 +225,10 @@
 
             </article>
 
-
           </div>
-
 
         </section>
 
-
-        <!-- =================================================
-             READ ONLY NOTICE
-        ================================================== -->
 
         <section class="station-info-note">
 
@@ -292,12 +247,7 @@
         </section>
 
 
-        <!-- =================================================
-             APPROVED CTR DRAWING
-        ================================================== -->
-
         <section class="workflow-section">
-
 
           <div class="module-heading">
 
@@ -347,65 +297,8 @@
 
           </div>
 
-
         </section>
 
-
-        <!-- =================================================
-             APPROVED CTR STRUCTURE
-        ================================================== -->
-
-        <section class="workflow-section">
-
-
-          <div class="module-heading">
-
-            <div>
-
-              <span class="hero-tag">
-                CTR STRUCTURE
-              </span>
-
-              <h2>
-                Approved CTR Data
-              </h2>
-
-              <p>
-                Station racks, rows, terminals,
-                connected ends and location boxes
-                stored in this approved version.
-              </p>
-
-            </div>
-
-          </div>
-
-
-          <div
-            id="approvedSnapshotStructure"
-          >
-
-            <div class="approval-empty">
-
-              <strong>
-                Loading CTR structure...
-              </strong>
-
-              <p>
-                Approved data will appear here.
-              </p>
-
-            </div>
-
-          </div>
-
-
-        </section>
-
-
-        <!-- =================================================
-             RECORD PRINCIPLE
-        ================================================== -->
 
         <section class="station-info-note">
 
@@ -426,70 +319,29 @@
 
       </section>
 
-
     </main>
 
-
   </div>
-   <!-- =====================================================
-     APPROVED PDF GENERATOR COMPATIBILITY
-     Off-screen only - not visible to user
-====================================================== -->
 
-<div
-  id="approvedPdfCompatibility"
-  aria-hidden="true"
-  style="
-    position: fixed;
-    left: -20000px;
-    top: 0;
-    width: 1400px;
-    background: #ffffff;
-    pointer-events: none;
-  "
->
-
-  <select id="stationSvgRackSelect"></select>
-
-  <div
-    id="stationSvgHost"
-    style="width: 1300px; background: #ffffff;"
-  ></div>
-
-
-  <select id="locationSvgEndSelect"></select>
-
-  <select id="locationSvgBoxSelect"></select>
-
-  <div
-    id="locationSvgHost"
-    style="width: 1300px; background: #ffffff;"
-  ></div>
-
-</div>
-
-  <!-- =====================================================
-       SCRIPTS
-  ====================================================== -->
 
   <script
     src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
   ></script>
 
-  <script src="js/supabase-config.js"></script>
+  <script src="js/supabase-config.js?v=ctr-v7.1"></script>
 
-  <script src="js/auth-guard.js"></script>
+  <script src="js/auth-guard.js?v=ctr-v7.1"></script>
 
-  <script src="js/role-access.js"></script>
+  <script src="js/role-access.js?v=ctr-v7.1"></script>
 
-  <script src="js/railway-shell.js"></script>
+  <script src="js/railway-shell.js?v=ctr-v7.1"></script>
 
-  <script src="js/approved-view.js"></script>
+  <script src="js/ctr-sheets.js?v=clean1"></script>
+  <script src="js/approved-view.js?v=ctr-v7.1"></script>
 
-  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  
 
-  <script src="js/ctr-pdf-generator.js"></script>
-
+  
 
 </body>
 

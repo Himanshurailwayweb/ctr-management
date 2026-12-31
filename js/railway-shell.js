@@ -36,12 +36,11 @@
       href: "history.html"
     },
     {
-      label: "Administration",
-      href: "administration.html",
-      adminOnly: true
+    label: "Administration",
+    href: "administration.html",
+    managementOnly: true
     },
   ];
-
 
   /* =====================================================
      REMOVE OLD EXPERIMENTAL HEADER STATE
@@ -1196,15 +1195,15 @@
 
 
         if (
-          item.adminOnly
-        ) {
+        item.managementOnly
+       ) {
 
-          link.dataset.systemAdminOnly =
-            "";
+        link.dataset.managementOnly =
+      "";
 
-          link.hidden = true;
+       link.hidden = true;
 
-        }
+       }
 
 
         nav.appendChild(
@@ -1243,80 +1242,163 @@
   }
 
 
+
   /* =====================================================
-     ACCESS + USER
-  ===================================================== */
+   ACCESS + USER
+===================================================== */
 
-  function syncAccess() {
+function getCurrentRoleCodes() {
 
-    const ready =
-      !!window.ctrAccess?.ready;
+  if (
+    !window.ctrAccess ||
+    !window.ctrAccess.ready ||
+    typeof window.ctrAccess.getRoleCodes !==
+      "function"
+  ) {
 
-
-    const isAdmin =
-      !!(
-        ready &&
-        typeof window.ctrAccess
-          .isSystemAdmin ===
-          "function" &&
-        window.ctrAccess
-          .isSystemAdmin()
-      );
-
-
-    document
-      .querySelectorAll(
-        "#ctrRailwayHeader [data-system-admin-only]"
-      )
-      .forEach(
-        function (item) {
-
-          item.hidden =
-            !isAdmin;
-
-        }
-      );
-
-
-    const profile =
-      window.ctrAccess?.profile;
-
-
-    if (!profile) {
-      return;
-    }
-
-
-    const name =
-      document.querySelector(
-        "#ctrRailwayHeader [data-current-user-name]"
-      );
-
-
-    const designation =
-      document.querySelector(
-        "#ctrRailwayHeader [data-current-user-designation]"
-      );
-
-
-    if (name) {
-
-      name.textContent =
-        profile.full_name ||
-        "Railway User";
-
-    }
-
-
-    if (designation) {
-
-      designation.textContent =
-        profile.designation ||
-        "Railway Employee";
-
-    }
+    return [];
 
   }
+
+
+  return (
+    window.ctrAccess.getRoleCodes() ||
+    []
+  );
+
+}
+
+
+function canAccessAdministration() {
+
+  if (
+    !window.ctrAccess ||
+    !window.ctrAccess.ready
+  ) {
+
+    return false;
+
+  }
+
+
+  /*
+     SYSTEM ADMIN
+  */
+
+  if (
+    typeof window.ctrAccess.isSystemAdmin ===
+      "function" &&
+    window.ctrAccess.isSystemAdmin()
+  ) {
+
+    return true;
+
+  }
+
+
+  /*
+     OFFICER MANAGEMENT ROLES
+  */
+
+  const roles =
+    getCurrentRoleCodes();
+
+
+  const managementRoles = [
+
+    "REVIEW_OFFICER",
+
+    "APPROVING_OFFICER",
+
+    "FINAL_SIGNATORY",
+
+    "CORRECTION_AUTHORITY"
+
+  ];
+
+
+  return managementRoles.some(
+    function (roleCode) {
+
+      return roles.includes(
+        roleCode
+      );
+
+    }
+  );
+
+}
+
+
+function syncAccess() {
+
+  const canManage =
+    canAccessAdministration();
+
+
+  /*
+     Administration navigation
+  */
+
+  document
+    .querySelectorAll(
+      "#ctrRailwayHeader [data-management-only]"
+    )
+    .forEach(
+      function (item) {
+
+        item.hidden =
+          !canManage;
+
+      }
+    );
+
+
+  /*
+     Logged-in user display
+  */
+
+  const profile =
+    window.ctrAccess?.profile;
+
+
+  if (!profile) {
+
+    return;
+
+  }
+
+
+  const name =
+    document.querySelector(
+      "#ctrRailwayHeader [data-current-user-name]"
+    );
+
+
+  const designation =
+    document.querySelector(
+      "#ctrRailwayHeader [data-current-user-designation]"
+    );
+
+
+  if (name) {
+
+    name.textContent =
+      profile.full_name ||
+      "Railway User";
+
+  }
+
+
+  if (designation) {
+
+    designation.textContent =
+      profile.designation ||
+      "Railway Employee";
+
+  }
+
+}
 
 
   /* =====================================================
@@ -1798,250 +1880,7 @@
   }
 
 })();
-/* =========================================================
-   ADMINISTRATION NAVIGATION VISIBILITY
-   SYSTEM_ADMIN ONLY
-========================================================= */
 
-(function () {
-
-  let adminVisibilityObserver = null;
-
-
-  function currentUserIsSystemAdmin() {
-
-    if (
-      !window.ctrAccess ||
-      !window.ctrAccess.ready
-    ) {
-      return false;
-    }
-
-
-    if (
-      typeof window.ctrAccess.isSystemAdmin ===
-      "function"
-    ) {
-
-      return Boolean(
-        window.ctrAccess.isSystemAdmin()
-      );
-
-    }
-
-
-    if (
-      typeof window.ctrAccess.getRoleCodes ===
-      "function"
-    ) {
-
-      const roles =
-        window.ctrAccess.getRoleCodes() || [];
-
-
-      return roles.includes(
-        "SYSTEM_ADMIN"
-      );
-
-    }
-
-
-    return false;
-  }
-
-
-  function findAdministrationLinks() {
-
-    const allLinks =
-      document.querySelectorAll(
-        "a"
-      );
-
-
-    return Array.from(
-      allLinks
-    )
-      .filter(
-        function (link) {
-
-          const href =
-            String(
-              link.getAttribute(
-                "href"
-              ) || ""
-            )
-              .toLowerCase();
-
-
-          const text =
-            String(
-              link.textContent || ""
-            )
-              .trim()
-              .toLowerCase();
-
-
-          return (
-            href.includes(
-              "administration.html"
-            ) ||
-            text ===
-              "administration"
-          );
-
-        }
-      );
-  }
-
-
-  function applyAdministrationVisibility() {
-
-    /*
-      Wait until role-access.js has
-      finished loading the user's roles.
-    */
-
-    if (
-      !window.ctrAccess ||
-      !window.ctrAccess.ready
-    ) {
-
-      return;
-    }
-
-
-    const isAdmin =
-      currentUserIsSystemAdmin();
-
-
-    const adminLinks =
-      findAdministrationLinks();
-
-
-    adminLinks.forEach(
-      function (link) {
-
-        if (isAdmin) {
-
-          link.hidden =
-            false;
-
-          link.style
-            .removeProperty(
-              "display"
-            );
-
-          link.removeAttribute(
-            "aria-hidden"
-          );
-
-        }
-
-        else {
-
-          link.hidden =
-            true;
-
-          link.style.setProperty(
-            "display",
-            "none",
-            "important"
-          );
-
-          link.setAttribute(
-            "aria-hidden",
-            "true"
-          );
-
-        }
-
-      }
-    );
-
-  }
-
-
-  /* -------------------------------------------------------
-     ROLE ACCESS READY
-  ------------------------------------------------------- */
-
-  window.addEventListener(
-    "ctr-access-ready",
-    function () {
-
-      applyAdministrationVisibility();
-
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     NAVIGATION CAN BE CREATED DYNAMICALLY BY railway-shell.js
-
-     MutationObserver makes sure Administration is hidden
-     even if the menu is inserted after role loading.
-  ------------------------------------------------------- */
-
-  adminVisibilityObserver =
-    new MutationObserver(
-      function () {
-
-        applyAdministrationVisibility();
-
-      }
-    );
-
-
-  adminVisibilityObserver.observe(
-    document.documentElement,
-    {
-      childList:
-        true,
-
-      subtree:
-        true
-    }
-  );
-
-
-  /* -------------------------------------------------------
-     INITIAL CHECKS
-  ------------------------------------------------------- */
-
-  document.addEventListener(
-    "DOMContentLoaded",
-    function () {
-
-      applyAdministrationVisibility();
-
-    }
-  );
-
-
-  setTimeout(
-    applyAdministrationVisibility,
-    200
-  );
-
-
-  setTimeout(
-    applyAdministrationVisibility,
-    600
-  );
-
-
-  setTimeout(
-    applyAdministrationVisibility,
-    1200
-  );
-
-
-  setTimeout(
-    applyAdministrationVisibility,
-    2500
-  );
-
-})();
 /* =========================================================
    CTR NOTIFICATION BELL
    SYSTEM_ADMIN ONLY
@@ -2463,9 +2302,13 @@
 
     bell.innerHTML = `
 
-      <span aria-hidden="true">
-        🔔
-      </span>
+      <svg class="ctr-bell-symbol" width="21" height="21"
+        viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+        aria-hidden="true" focusable="false">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+        <path d="M10 21h4"/>
+      </svg>
 
       <span
         id="ctrNotificationUnreadBadge"
@@ -3433,4 +3276,57 @@
 
   }
 
+})();
+/* Notification appearance — existing access and navigation retained. */
+(function () {
+  const style = document.createElement("style");
+  style.id = "ctrNotificationAppearanceV4";
+  style.textContent = `
+    #ctrRailwayHeader #ctrNotificationBell {
+      border: 1px solid #d6e0ea;
+      border-radius: 10px;
+      background: #f8fafc;
+      color: #173e6e;
+      transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
+    }
+    #ctrRailwayHeader #ctrNotificationBell:hover {
+      background: #eaf1f8;
+      border-color: #9fb4c8;
+      box-shadow: 0 2px 7px rgba(23,62,110,.10);
+    }
+    #ctrRailwayHeader #ctrNotificationBell:focus-visible {
+      outline: 2px solid #32679c;
+      outline-offset: 3px;
+    }
+    #ctrRailwayHeader #ctrNotificationBell[hidden] {
+      display: none !important;
+    }
+    #ctrRailwayHeader #ctrNotificationUnreadBadge {
+      top: -5px; right: -6px;
+      min-width: 18px; height: 18px;
+      padding: 0 4px; box-sizing: border-box;
+      font-size: 9px; font-variant-numeric: tabular-nums;
+      background: #bf3434;
+      margin: 0;
+      overflow: visible;
+    }
+    @media (min-width: 761px) {
+      #ctrRailwayHeader .ctr-main-navigation {
+        grid-template-columns: 175px minmax(0,1fr) 265px !important;
+      }
+      #ctrRailwayHeader .ctr-header-user:has(#ctrNotificationBell[hidden]) {
+        grid-template-columns: 0 minmax(0,1fr);
+        column-gap: 0;
+      }
+    }
+    @media (min-width: 761px) and (max-width: 1120px) {
+      #ctrRailwayHeader .ctr-main-navigation {
+        grid-template-columns: 155px minmax(0,1fr) 245px !important;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #ctrRailwayHeader #ctrNotificationBell { transition: none; }
+    }
+  `;
+  document.head.appendChild(style);
 })();

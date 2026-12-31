@@ -2,18 +2,16 @@
    CTR MANAGEMENT SYSTEM
    APPROVED CTR / PDF REGISTER
 
-   DATA SOURCE:
-   public.list_current_approved_ctr()
+   COMPLETE STABLE REPLACEMENT
 
-   USER DISPLAY:
-   Initial CTR
-   1st Modification
-   2nd Modification
-   3rd Modification...
+   IMPORTANT
+   ---------------------------------------------------------
+   OPEN CTR  -> approved-view.html
+   OPEN PDF  -> signed Supabase PDF URL
+   DOWNLOAD  -> signed Supabase PDF URL
 
-   INTERNAL V1 / V2 / V3 VALUES ARE NOT SHOWN HERE.
+   These actions are intentionally separate.
 ========================================================= */
-
 
 (() => {
 
@@ -21,14 +19,19 @@
 
 
   /* =====================================================
-     ELEMENTS
+     CONFIG
   ===================================================== */
 
-    const APPROVED_PDF_BUCKET =
+  const PDF_BUCKET =
     "ctr-workflow-documents";
 
-  const APPROVED_PDF_URL_LIFETIME =
+  const PDF_URL_LIFETIME_SECONDS =
     120;
+
+
+  /* =====================================================
+     DOM
+  ===================================================== */
 
   const approvedCtrList =
     document.getElementById(
@@ -81,43 +84,30 @@
 
 
   /* =====================================================
-     SAFE HTML
+     HELPERS
   ===================================================== */
 
   function escapeHtml(value) {
 
-    if (
-      value === null ||
-      value === undefined
-    ) {
-
-      return "";
-
-    }
-
-
-    return String(value)
-
+    return String(
+      value ?? ""
+    )
       .replaceAll(
         "&",
         "&amp;"
       )
-
       .replaceAll(
         "<",
         "&lt;"
       )
-
       .replaceAll(
         ">",
         "&gt;"
       )
-
       .replaceAll(
         '"',
         "&quot;"
       )
-
       .replaceAll(
         "'",
         "&#039;"
@@ -125,10 +115,6 @@
 
   }
 
-
-  /* =====================================================
-     DISPLAY VALUE
-  ===================================================== */
 
   function displayValue(
     value,
@@ -145,15 +131,10 @@
 
     }
 
-
     return String(value).trim();
 
   }
 
-
-  /* =====================================================
-     DATE / TIME
-  ===================================================== */
 
   function formatDateTime(value) {
 
@@ -163,10 +144,8 @@
 
     }
 
-
     const date =
       new Date(value);
-
 
     if (
       Number.isNaN(
@@ -178,20 +157,33 @@
 
     }
 
-
     return date.toLocaleString(
       "en-IN",
       {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
+        day:
+          "2-digit",
+
+        month:
+          "short",
+
+        year:
+          "numeric",
+
+        hour:
+          "2-digit",
+
+        minute:
+          "2-digit"
       }
     );
 
   }
-  
+
+
+  /* =====================================================
+     DISPLAY RECORD NAME
+  ===================================================== */
+
   function getCtrDisplayName(record) {
 
     const versionNumber =
@@ -209,17 +201,50 @@
     }
 
 
+    const modificationNumber =
+      versionNumber - 1;
+
+
+    if (
+      modificationNumber === 1
+    ) {
+
+      return "1st Modification";
+
+    }
+
+
+    if (
+      modificationNumber === 2
+    ) {
+
+      return "2nd Modification";
+
+    }
+
+
+    if (
+      modificationNumber === 3
+    ) {
+
+      return "3rd Modification";
+
+    }
+
+
     return (
-      "V" +
-      String(
-        versionNumber - 1
-      )
+      modificationNumber +
+      "th Modification"
     );
 
   }
 
 
-  function getApprovedPdfFileName(record) {
+  /* =====================================================
+     FILE NAME
+  ===================================================== */
+
+  function getPdfFileName(record) {
 
     const stationCode =
       String(
@@ -233,36 +258,101 @@
         );
 
 
-    const displayName =
+    const recordName =
       getCtrDisplayName(
         record
-      );
+      )
+        .replace(
+          /[^a-zA-Z0-9_-]/g,
+          "_"
+        );
 
 
-    if (
-      displayName ===
-      "Initial CTR"
-    ) {
+    return (
+      stationCode +
+      "_" +
+      recordName +
+      ".pdf"
+    );
 
-      return (
-        stationCode +
-        "_Initial_CTR.pdf"
+  }
+
+
+  /* =====================================================
+     SUPABASE
+  ===================================================== */
+
+  function getClient() {
+
+    try {
+
+      if (
+        typeof supabaseClient !==
+          "undefined" &&
+        supabaseClient
+      ) {
+
+        return supabaseClient;
+
+      }
+
+    }
+
+    catch (error) {
+
+      console.warn(
+        "Supabase check:",
+        error
       );
 
     }
 
 
     return (
-      stationCode +
-      "_CTR_" +
-      displayName +
-      ".pdf"
+      window.supabaseClient ||
+      null
     );
 
   }
 
+
+  async function waitForClient() {
+
+    for (
+      let attempt = 0;
+      attempt < 100;
+      attempt += 1
+    ) {
+
+      const client =
+        getClient();
+
+
+      if (client) {
+
+        return client;
+
+      }
+
+
+      await new Promise(
+        resolve =>
+          setTimeout(
+            resolve,
+            50
+          )
+      );
+
+    }
+
+
+    return null;
+
+  }
+
+
   /* =====================================================
-     STATUS MESSAGE
+     STATUS
   ===================================================== */
 
   function showStatus(
@@ -285,30 +375,22 @@
       message;
 
 
-    if (type === "error") {
-
-      approvedCtrStatus.style.background =
-        "#fff4f4";
-
-      approvedCtrStatus.style.borderColor =
-        "#dfbcbc";
-
-      approvedCtrStatus.style.color =
-        "#8a3434";
-
-      return;
-
-    }
-
-
     approvedCtrStatus.style.background =
-      "#f8fafc";
+      type === "error"
+        ? "#fff4f4"
+        : "#f8fafc";
+
 
     approvedCtrStatus.style.borderColor =
-      "#d3dde7";
+      type === "error"
+        ? "#dfbcbc"
+        : "#d3dde7";
+
 
     approvedCtrStatus.style.color =
-      "#526b82";
+      type === "error"
+        ? "#8a3434"
+        : "#526b82";
 
   }
 
@@ -326,79 +408,58 @@
 
 
   /* =====================================================
-     LOADING
+     CLEAN PAGE WORDING
   ===================================================== */
 
-  function renderLoading() {
+  function cleanPage() {
 
-    if (!approvedCtrList) {
+    const note =
+      document.querySelector(
+        ".approved-note"
+      );
 
-      return;
+
+    if (note) {
+
+      note.innerHTML =
+        `
+          <strong>
+            Approved CTR Records:
+          </strong>
+
+          Open CTR displays the approved engineering drawing.
+          Open PDF displays the final approved PDF document.
+        `;
 
     }
 
 
-    approvedCtrList.innerHTML = `
-
-      <div class="approved-empty">
-
-        <strong>
-          Loading approved CTR records...
-        </strong>
-
-        <p>
-          Reading authorized final CTR records.
-        </p>
-
-      </div>
-
-    `;
-
-  }
+    const heroTag =
+      document.querySelector(
+        ".ctr-hero .hero-tag"
+      );
 
 
-  /* =====================================================
-     EMPTY
-  ===================================================== */
+    if (heroTag) {
 
-  function renderEmpty(
-    searchActive = false
-  ) {
-
-    if (!approvedCtrList) {
-
-      return;
+      heroTag.textContent =
+        "APPROVED CTR RECORDS";
 
     }
 
 
-    approvedCtrList.innerHTML = `
+    const heroStatus =
+      document.querySelector(
+        ".ctr-hero .hero-status strong"
+      );
 
-      <div class="approved-empty">
 
-        <strong>
+    if (heroStatus) {
 
-          ${
-            searchActive
-              ? "No matching CTR record found."
-              : "No approved CTR record available."
-          }
+      heroStatus.textContent =
+        "● Final Approved";
 
-        </strong>
-
-        <p>
-
-          ${
-            searchActive
-              ? "Try another station, code, division or CTR record."
-              : "Final approved Initial CTR and Modification records will appear here."
-          }
-
-        </p>
-
-      </div>
-
-    `;
+    }
 
   }
 
@@ -415,7 +476,7 @@
 
     const initial =
       approvedRecords.filter(
-        (record) =>
+        record =>
           Number(
             record.version_number
           ) === 1
@@ -424,28 +485,22 @@
 
     const modifications =
       approvedRecords.filter(
-        (record) =>
+        record =>
           Number(
             record.version_number
           ) > 1
       ).length;
 
 
-    const pdfCount =
+    const pdfs =
       approvedRecords.filter(
-        (record) => {
-
-          const pdfPath =
+        record =>
+          Boolean(
             String(
-              record.pdf_path || ""
-            ).trim();
-
-
-          return Boolean(
-            pdfPath
-          );
-
-        }
+              record.pdf_path ||
+              ""
+            ).trim()
+          )
       ).length;
 
 
@@ -465,7 +520,9 @@
     }
 
 
-    if (approvedModificationCount) {
+    if (
+      approvedModificationCount
+    ) {
 
       approvedModificationCount.textContent =
         String(modifications);
@@ -476,7 +533,7 @@
     if (finalPdfCount) {
 
       finalPdfCount.textContent =
-        String(pdfCount);
+        String(pdfs);
 
     }
 
@@ -484,68 +541,94 @@
 
 
   /* =====================================================
-     PDF STATUS
+     LOADING / EMPTY
+  ===================================================== */
+
+  function renderLoading() {
+
+    if (!approvedCtrList) {
+
+      return;
+
+    }
+
+
+    approvedCtrList.innerHTML =
+      `
+        <div class="approved-empty">
+
+          <strong>
+            Loading approved CTR records...
+          </strong>
+
+          <p>
+            Reading final approved station records.
+          </p>
+
+        </div>
+      `;
+
+  }
+
+
+  function renderEmpty(
+    searchActive = false
+  ) {
+
+    if (!approvedCtrList) {
+
+      return;
+
+    }
+
+
+    approvedCtrList.innerHTML =
+      `
+        <div class="approved-empty">
+
+          <strong>
+
+            ${
+              searchActive
+                ? "No matching CTR record found."
+                : "No approved CTR available."
+            }
+
+          </strong>
+
+          <p>
+
+            ${
+              searchActive
+                ? "Try another station or CTR record."
+                : "Approved CTR records will appear here."
+            }
+
+          </p>
+
+        </div>
+      `;
+
+  }
+
+
+  /* =====================================================
+     PDF STATE
   ===================================================== */
 
   function getPdfState(record) {
 
-    const pdfPath =
-      displayValue(
-        record.pdf_path,
+    const path =
+      String(
+        record.pdf_path ||
         ""
-      );
+      ).trim();
 
 
-    if (!pdfPath) {
+    if (!path) {
 
       return `
-
         <span class="approved-pdf-state">
-
-          Not Generated
-
-        </span>
-
-      `;
-
-    }
-
-
-    return `
-
-      <span
-        class="
-          approved-pdf-state
-          available
-        "
-      >
-
-        Final PDF
-
-      </span>
-
-    `;
-
-  }
-
-
-  /* =====================================================
-     PDF ACTION
-  ===================================================== */
-
-   function getPdfAction(record) {
-
-    const pdfPath =
-      displayValue(
-        record.pdf_path,
-        ""
-      );
-
-
-    if (!pdfPath) {
-
-      return `
-        <span class="disabled-action">
           PDF Pending
         </span>
       `;
@@ -553,74 +636,425 @@
     }
 
 
-    const safePath =
-      escapeHtml(
-        pdfPath
+    return `
+      <span
+        class="
+          approved-pdf-state
+          available
+        "
+      >
+        Final PDF Ready
+      </span>
+    `;
+
+  }
+
+
+  /* =====================================================
+     BUILD APPROVED VIEW URL
+
+     CRITICAL:
+     This is HTML DRAWING VIEW,
+     NOT PDF.
+  ===================================================== */
+
+  function buildApprovedViewUrl(
+    record
+  ) {
+
+    const stationId =
+      String(
+        record.station_id ||
+        ""
       );
 
 
-    const fileName =
-      escapeHtml(
-        getApprovedPdfFileName(
-          record
-        )
-      );
+    const versionNumber =
+      Number(
+        record.version_number
+      ) || 1;
 
 
-    /*
-       Older/external full URL.
-    */
+    const params =
+      new URLSearchParams();
 
-    if (
-      pdfPath.startsWith(
-        "http://"
-      ) ||
-      pdfPath.startsWith(
-        "https://"
+
+    params.set(
+      "station",
+      stationId
+    );
+
+
+    params.set(
+      "version",
+      String(
+        versionNumber
       )
-    ) {
+    );
 
-      return `
-        <a
-          href="${safePath}"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Open PDF
-        </a>
-      `;
+
+    return (
+      "approved-view.html?" +
+      params.toString()
+    );
+
+  }
+
+
+  /* =====================================================
+     CREATE PRIVATE PDF URL
+  ===================================================== */
+
+  async function createPdfUrl(
+    storagePath,
+    downloadName = null
+  ) {
+
+    if (!storagePath) {
+
+      throw new Error(
+        "PDF path is unavailable."
+      );
 
     }
 
 
     /*
-       Private Supabase Storage object.
+      Older records may already contain
+      a full external URL.
     */
 
-    return `
-      <a
-        href="#"
-        data-approved-pdf-action="open"
-        data-pdf-path="${safePath}"
-        data-file-name="${fileName}"
-      >
-        Open PDF
-      </a>
+    if (
+      storagePath.startsWith(
+        "http://"
+      ) ||
+      storagePath.startsWith(
+        "https://"
+      )
+    ) {
 
-      <a
-        href="#"
-        data-approved-pdf-action="download"
-        data-pdf-path="${safePath}"
-        data-file-name="${fileName}"
-      >
-        Download
-      </a>
-    `;
+      return storagePath;
+
+    }
+
+
+    const client =
+      await waitForClient();
+
+
+    if (!client) {
+
+      throw new Error(
+        "Supabase connection is unavailable."
+      );
+
+    }
+
+
+    const options =
+      downloadName
+        ? {
+            download:
+              downloadName
+          }
+        : undefined;
+
+
+    const {
+      data,
+      error
+    } =
+      await client
+        .storage
+        .from(
+          PDF_BUCKET
+        )
+        .createSignedUrl(
+          storagePath,
+          PDF_URL_LIFETIME_SECONDS,
+          options
+        );
+
+
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    if (!data?.signedUrl) {
+
+      throw new Error(
+        "Temporary PDF link could not be created."
+      );
+
+    }
+
+
+    return data.signedUrl;
 
   }
 
+
   /* =====================================================
-     REGISTER
+     OPEN APPROVED CTR DRAWING
+
+     NO PDF CODE EXISTS HERE.
+  ===================================================== */
+
+  function openApprovedCtr(
+    recordIndex
+  ) {
+
+    const record =
+      approvedRecords[
+        Number(recordIndex)
+      ];
+
+
+    if (!record) {
+
+      showStatus(
+        "Approved CTR record was not found.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    const url =
+      buildApprovedViewUrl(
+        record
+      );
+
+
+    console.log(
+      "OPEN APPROVED CTR DRAWING:",
+      url
+    );
+
+
+    /*
+      Intentionally SAME TAB.
+      This must never call PDF storage.
+    */
+
+    window.location.href =
+      url;
+
+  }
+
+
+  /* =====================================================
+     OPEN PDF
+  ===================================================== */
+
+  async function openPdf(
+    recordIndex
+  ) {
+
+    const record =
+      approvedRecords[
+        Number(recordIndex)
+      ];
+
+
+    if (!record) {
+
+      showStatus(
+        "CTR record was not found.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    const path =
+      String(
+        record.pdf_path ||
+        ""
+      ).trim();
+
+
+    if (!path) {
+
+      showStatus(
+        "Final approved PDF is not available.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    try {
+
+      showStatus(
+        "Opening approved PDF..."
+      );
+
+
+      const url =
+        await createPdfUrl(
+          path
+        );
+
+
+      window.open(
+        url,
+        "_blank",
+        "noopener,noreferrer"
+      );
+
+
+      hideStatus();
+
+    }
+
+    catch (error) {
+
+      console.error(
+        "Open approved PDF error:",
+        error
+      );
+
+
+      showStatus(
+        error?.message ||
+        "Approved PDF could not be opened.",
+        "error"
+      );
+
+    }
+
+  }
+
+
+  /* =====================================================
+     DOWNLOAD PDF
+  ===================================================== */
+
+  async function downloadPdf(
+    recordIndex
+  ) {
+
+    const record =
+      approvedRecords[
+        Number(recordIndex)
+      ];
+
+
+    if (!record) {
+
+      showStatus(
+        "CTR record was not found.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    const path =
+      String(
+        record.pdf_path ||
+        ""
+      ).trim();
+
+
+    if (!path) {
+
+      showStatus(
+        "Final approved PDF is not available.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    try {
+
+      showStatus(
+        "Preparing PDF download..."
+      );
+
+
+      const fileName =
+        getPdfFileName(
+          record
+        );
+
+
+      const url =
+        await createPdfUrl(
+          path,
+          fileName
+        );
+
+
+      const link =
+        document.createElement(
+          "a"
+        );
+
+
+      link.href =
+        url;
+
+
+      link.rel =
+        "noopener";
+
+
+      link.download =
+        fileName;
+
+
+      document.body.appendChild(
+        link
+      );
+
+
+      link.click();
+
+
+      link.remove();
+
+
+      hideStatus();
+
+    }
+
+    catch (error) {
+
+      console.error(
+        "Download approved PDF error:",
+        error
+      );
+
+
+      showStatus(
+        error?.message ||
+        "Approved PDF could not be downloaded.",
+        "error"
+      );
+
+    }
+
+  }
+
+
+  /* =====================================================
+     RENDER REGISTER
   ===================================================== */
 
   function renderRecords(records) {
@@ -650,314 +1084,470 @@
     }
 
 
+    /*
+      We store the original approvedRecords index
+      so search results still open the correct record.
+    */
+
     const rows =
-      records.map(
-        (
-          record,
-          index
-        ) => {
+      records
+        .map(
+          (
+            record,
+            visibleIndex
+          ) => {
 
-
-          const stationName =
-            escapeHtml(
-              displayValue(
-                record.station_name
-              )
-            );
-
-
-          const stationCode =
-            escapeHtml(
-              displayValue(
-                record.station_code
-              )
-            );
-
-
-          const divisionName =
-            escapeHtml(
-              displayValue(
-                record.division_name
-              )
-            );
-
-
-          const divisionCode =
-            escapeHtml(
-              displayValue(
-                record.division_code,
-                ""
-              )
-            );
-
-
-          const sectionalIncharge =
-            escapeHtml(
-              displayValue(
-                record.sectional_incharge_designation
-              )
-            );
-
-
-           const currentRecord =
-            escapeHtml(
-              getCtrDisplayName(
+            const actualIndex =
+              approvedRecords.indexOf(
                 record
-              )
-            );
+              );
 
 
-          const approvedOn =
-            escapeHtml(
-              formatDateTime(
-                record.approved_at ||
-                record.version_created_at
-              )
-            );
+            const stationName =
+              escapeHtml(
+                displayValue(
+                  record.station_name
+                )
+              );
 
 
-          const approvedBy =
-            escapeHtml(
-              displayValue(
-                record.approved_by_name,
-                "Not recorded"
-              )
-            );
+            const stationCode =
+              escapeHtml(
+                displayValue(
+                  record.station_code
+                )
+              );
 
 
-          const approvedDesignation =
-            escapeHtml(
-              displayValue(
-                record.approved_by_designation,
-                ""
-              )
-            );
+            const divisionName =
+              escapeHtml(
+                displayValue(
+                  record.division_name ||
+                  record.division
+                )
+              );
 
 
-          const stationId =
-            encodeURIComponent(
-              record.station_id
-            );
+            const divisionCode =
+              escapeHtml(
+                displayValue(
+                  record.division_code,
+                  ""
+                )
+              );
 
 
-          const versionNumber =
-            Number(
-              record.version_number
-            ) || 1;
+            const sectionalIncharge =
+              escapeHtml(
+                displayValue(
+                  record.sectional_incharge_designation
+                )
+              );
 
 
-          return `
-
-            <tr>
-
-
-              <td class="approved-sno">
-
-                ${index + 1}
-
-              </td>
+            const recordName =
+              escapeHtml(
+                getCtrDisplayName(
+                  record
+                )
+              );
 
 
-              <td class="approved-station">
-
-                ${stationName}
-
-                <span class="approved-station-code">
-
-                  ${stationCode}
-
-                </span>
-
-              </td>
+            const approvedAt =
+              escapeHtml(
+                formatDateTime(
+                  record.approved_at ||
+                  record.finalized_at ||
+                  record.version_created_at
+                )
+              );
 
 
-              <td>
-
-                ${divisionName}
-
-                ${
-                  divisionCode
-
-                    ? `
-
-                      <span class="approved-record-sub">
-
-                        ${divisionCode}
-
-                      </span>
-
-                    `
-
-                    : ""
-                }
-
-              </td>
+            const approvedBy =
+              escapeHtml(
+                displayValue(
+                  record.approved_by_name,
+                  "Not recorded"
+                )
+              );
 
 
-              <td>
-
-                ${sectionalIncharge}
-
-              </td>
-
-
-              <td>
-
-                <span class="approved-record-name">
-
-                  ${currentRecord}
-
-                </span>
+            const designation =
+              escapeHtml(
+                displayValue(
+                  record.approved_by_designation,
+                  ""
+                )
+              );
 
 
-                <span class="approved-record-sub">
+            const hasPdf =
+              Boolean(
+                String(
+                  record.pdf_path ||
+                  ""
+                ).trim()
+              );
+
+
+            return `
+              <tr>
+
+                <td class="approved-sno">
+                  ${visibleIndex + 1}
+                </td>
+
+
+                <td class="approved-station">
+
+                  <strong>
+                    ${stationName}
+                  </strong>
+
+                  <span
+                    class="approved-station-code"
+                  >
+                    ${stationCode}
+                  </span>
+
+                </td>
+
+
+                <td>
+
+                  ${divisionName}
 
                   ${
-                    versionNumber === 1
-                    ? "Initial approved station CTR"
-                   : `Approved CTR Version V${versionNumber - 1}`
+                    divisionCode
+                      ? `
+                          <span
+                            class="approved-record-sub"
+                          >
+                            ${divisionCode}
+                          </span>
+                        `
+                      : ""
                   }
 
-                </span>
-
-              </td>
+                </td>
 
 
-              <td>
-
-                ${approvedOn}
-
-              </td>
+                <td>
+                  ${sectionalIncharge}
+                </td>
 
 
-              <td>
+                <td>
 
-                ${approvedBy}
+                  <span
+                    class="approved-record-name"
+                  >
+                    ${recordName}
+                  </span>
 
-                ${
-                  approvedDesignation
-
-                    ? `
-
-                      <span class="approved-record-sub">
-
-                        ${approvedDesignation}
-
-                      </span>
-
-                    `
-
-                    : ""
-                }
-
-              </td>
+                </td>
 
 
-              <td>
-
-                ${getPdfState(record)}
-
-              </td>
+                <td>
+                  ${approvedAt}
+                </td>
 
 
-              <td>
+                <td>
 
-                <div class="approved-actions">
+                  ${approvedBy}
+
+                  ${
+                    designation
+                      ? `
+                          <span
+                            class="approved-record-sub"
+                          >
+                            ${designation}
+                          </span>
+                        `
+                      : ""
+                  }
+
+                </td>
 
 
-                  <a
-                    class="open-ctr-action"
-                    href="approved-view.html?station=${encodeURIComponent(stationId)}&version=${encodeURIComponent(versionNumber)}"
-                    title="Open CTR"
+                <td>
+                  ${getPdfState(record)}
+                </td>
+
+
+                <td>
+
+                  <div
+                    class="approved-actions"
                   >
 
-                    Open CTR
+                    <!--
+                      IMPORTANT:
+                      This is a BUTTON,
+                      not a PDF link.
+                    -->
 
-                  </a>
-
-
-                  ${getPdfAction(record)}
-
-
-                </div>
-
-              </td>
-
-
-            </tr>
-
-          `;
-
-        }
-      ).join("");
+                    <a
+  href="${buildApprovedViewUrl(record)}"
+  class="open-approved-ctr-link"
+>
+  Open CTR
+</a>
 
 
-    approvedCtrList.innerHTML = `
-
-      <div class="approved-register-wrap">
-
-        <table class="approved-register">
-
-
-          <thead>
-
-            <tr>
-
-              <th>
-                S.No
-              </th>
-
-              <th>
-                Station
-              </th>
-
-              <th>
-                Division
-              </th>
-
-              <th>
-                Sectional Incharge
-              </th>
-
-              <th>
-                Current Record
-              </th>
-
-              <th>
-                Approved On
-              </th>
-
-              <th>
-                Final Approved By
-              </th>
-
-              <th>
-                PDF
-              </th>
-
-              <th>
-                Action
-              </th>
-
-            </tr>
-
-          </thead>
+                    ${
+                      hasPdf
+                        ? `
+                            <button
+                              type="button"
+                              class="open-approved-pdf-action"
+                              data-record-index="${actualIndex}"
+                            >
+                              Open PDF
+                            </button>
 
 
-          <tbody>
+                            <button
+                              type="button"
+                              class="download-approved-pdf-action"
+                              data-record-index="${actualIndex}"
+                            >
+                              Download
+                            </button>
+                          `
+                        : `
+                            <span
+                              class="disabled-action"
+                            >
+                              PDF Pending
+                            </span>
+                          `
+                    }
 
-            ${rows}
+                  </div>
 
-          </tbody>
+                </td>
+
+              </tr>
+            `;
+
+          }
+        )
+        .join("");
 
 
-        </table>
+    approvedCtrList.innerHTML =
+      `
+        <div class="approved-register-wrap">
 
-      </div>
+          <table class="approved-register">
 
-    `;
+            <thead>
+
+              <tr>
+
+                <th>
+                  S.No
+                </th>
+
+                <th>
+                  Station
+                </th>
+
+                <th>
+                  Division
+                </th>
+
+                <th>
+                  Sectional Incharge
+                </th>
+
+                <th>
+                  Approved Record
+                </th>
+
+                <th>
+                  Approved On
+                </th>
+
+                <th>
+                  Final Approved By
+                </th>
+
+                <th>
+                  PDF
+                </th>
+
+                <th>
+                  Action
+                </th>
+
+              </tr>
+
+            </thead>
+
+
+            <tbody>
+              ${rows}
+            </tbody>
+
+          </table>
+
+        </div>
+      `;
 
   }
+
+
+  /* =====================================================
+     ACTION EVENT
+
+     CRITICAL:
+     We handle each action independently.
+  ===================================================== */
+approvedCtrList?.addEventListener(
+  "click",
+  (event) => {
+
+    const ctrButton =
+      event.target.closest(
+        ".open-approved-ctr-action, .open-approved-ctr-link"
+      );
+
+    if (!ctrButton) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+
+    /*
+     * If current button still has record index,
+     * build URL from approved record.
+     */
+    const recordIndex =
+      Number(
+        ctrButton.dataset.recordIndex
+      );
+
+
+    let url = "";
+
+
+    if (
+      Number.isInteger(recordIndex) &&
+      approvedRecords[recordIndex]
+    ) {
+
+      url =
+        buildApprovedViewUrl(
+          approvedRecords[recordIndex]
+        );
+
+    }
+
+
+    /*
+     * Supports the direct <a href=""> version too.
+     */
+    if (!url) {
+
+      url =
+        ctrButton.getAttribute(
+          "href"
+        ) || "";
+
+    }
+
+
+    if (!url) {
+
+      showStatus(
+        "Approved CTR view URL could not be created.",
+        "error"
+      );
+
+      return;
+    }
+
+
+    console.log(
+      "OPEN CTR VIEW:",
+      url
+    );
+
+
+    window.location.assign(
+      url
+    );
+
+  },
+
+  true
+);
+  approvedCtrList
+    ?.addEventListener(
+      "click",
+      event => {
+
+     
+
+        /*
+          OPEN PDF
+        */
+
+        const pdfButton =
+          event.target.closest(
+            ".open-approved-pdf-action"
+          );
+
+
+        if (pdfButton) {
+
+          event.preventDefault();
+
+          event.stopPropagation();
+
+
+          openPdf(
+            pdfButton.dataset.recordIndex
+          );
+
+
+          return;
+
+        }
+
+
+        /*
+          DOWNLOAD PDF
+        */
+
+        const downloadButton =
+          event.target.closest(
+            ".download-approved-pdf-action"
+          );
+
+
+        if (downloadButton) {
+
+          event.preventDefault();
+
+          event.stopPropagation();
+
+
+          downloadPdf(
+            downloadButton.dataset.recordIndex
+          );
+
+        }
+
+      }
+    );
 
 
   /* =====================================================
@@ -967,11 +1557,13 @@
   function applySearch() {
 
     const query =
-      approvedCtrSearch
-        ?.value
-        ?.trim()
-        ?.toLowerCase()
-        || "";
+      String(
+        approvedCtrSearch
+          ?.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
 
 
     if (!query) {
@@ -987,37 +1579,27 @@
 
     const filtered =
       approvedRecords.filter(
-        (record) => {
+        record => {
+
+          const text =
+            [
+              record.station_name,
+              record.station_code,
+              record.division_name,
+              record.division_code,
+              record.sectional_incharge_designation,
+              getCtrDisplayName(
+                record
+              ),
+              record.approved_by_name,
+              record.approved_by_designation
+            ]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase();
 
 
-          const searchableText = [
-
-            record.station_name,
-
-            record.station_code,
-
-            record.division_name,
-
-            record.division_code,
-
-            record.sectional_incharge_designation,
-
-            record.display_name,
-
-            record.approved_by_name,
-
-            record.approved_by_designation
-
-          ]
-
-            .filter(Boolean)
-
-            .join(" ")
-
-            .toLowerCase();
-
-
-          return searchableText.includes(
+          return text.includes(
             query
           );
 
@@ -1033,323 +1615,7 @@
 
 
   /* =====================================================
-     SUPABASE CLIENT
-  ===================================================== */
-
-  function getSupabaseClient() {
-
-    try {
-
-      if (
-        typeof supabaseClient !== "undefined" &&
-        supabaseClient &&
-        typeof supabaseClient.rpc === "function"
-      ) {
-
-        return supabaseClient;
-
-      }
-
-    }
-
-    catch (error) {
-
-      console.warn(
-        "Supabase global client check:",
-        error
-      );
-
-    }
-
-
-    if (
-      window.supabaseClient &&
-      typeof window.supabaseClient.rpc === "function"
-    ) {
-
-      return window.supabaseClient;
-
-    }
-
-
-    return null;
-
-  }
-
-
-  async function waitForSupabaseClient() {
-
-    for (
-      let attempt = 0;
-      attempt < 100;
-      attempt += 1
-    ) {
-
-      const client =
-        getSupabaseClient();
-
-
-      if (client) {
-
-        return client;
-
-      }
-
-
-      await new Promise(
-        (resolve) =>
-          setTimeout(
-            resolve,
-            50
-          )
-      );
-
-    }
-
-
-    return null;
-
-  }
-
- 
-    async function createApprovedPdfSignedUrl(
-    storagePath,
-    downloadFileName = ""
-  ) {
-
-    const client =
-      await waitForSupabaseClient();
-
-
-    if (!client) {
-
-      throw new Error(
-        "Supabase connection is not available."
-      );
-
-    }
-
-
-    const options =
-      downloadFileName
-        ? {
-            download:
-              downloadFileName
-          }
-        : undefined;
-
-
-    const {
-      data,
-      error
-    } =
-      await client
-        .storage
-        .from(
-          APPROVED_PDF_BUCKET
-        )
-        .createSignedUrl(
-          storagePath,
-          APPROVED_PDF_URL_LIFETIME,
-          options
-        );
-
-
-    if (error) {
-
-      throw error;
-
-    }
-
-
-    if (
-      !data?.signedUrl
-    ) {
-
-      throw new Error(
-        "Approved PDF access link could not be created."
-      );
-
-    }
-
-
-    return data.signedUrl;
-
-  }
-
-
-  async function handleApprovedPdfAction(
-    event
-  ) {
-
-    const actionElement =
-      event.target.closest(
-        "[data-approved-pdf-action]"
-      );
-
-
-    if (!actionElement) {
-
-      return;
-
-    }
-
-
-    event.preventDefault();
-
-
-    const action =
-      actionElement.dataset
-        .approvedPdfAction;
-
-
-    const storagePath =
-      String(
-        actionElement.dataset
-          .pdfPath || ""
-      ).trim();
-
-
-    const fileName =
-      String(
-        actionElement.dataset
-          .fileName ||
-        "Approved_CTR.pdf"
-      ).trim();
-
-
-    if (!storagePath) {
-
-      return;
-
-    }
-
-
-    let previewWindow =
-      null;
-
-
-    if (
-      action === "open"
-    ) {
-
-      previewWindow =
-        window.open(
-          "about:blank",
-          "_blank"
-        );
-
-
-      if (previewWindow) {
-
-        previewWindow.opener =
-          null;
-
-      }
-
-    }
-
-
-    try {
-
-      showStatus(
-        action === "download"
-          ? "Preparing approved PDF download..."
-          : "Opening approved PDF..."
-      );
-
-
-      const signedUrl =
-        await createApprovedPdfSignedUrl(
-          storagePath,
-          action === "download"
-            ? fileName
-            : ""
-        );
-
-
-      if (
-        action === "open"
-      ) {
-
-        if (previewWindow) {
-
-          previewWindow.location.href =
-            signedUrl;
-
-        }
-
-        else {
-
-          window.open(
-            signedUrl,
-            "_blank",
-            "noopener,noreferrer"
-          );
-
-        }
-
-      }
-
-      else {
-
-        const link =
-          document.createElement(
-            "a"
-          );
-
-
-        link.href =
-          signedUrl;
-
-        link.rel =
-          "noopener";
-
-        document.body.appendChild(
-          link
-        );
-
-        link.click();
-
-        link.remove();
-
-      }
-
-
-      hideStatus();
-
-    }
-
-    catch (error) {
-
-      if (
-        previewWindow &&
-        !previewWindow.closed
-      ) {
-
-        previewWindow.close();
-
-      }
-
-
-      console.error(
-        "Approved CTR PDF error:",
-        error
-      );
-
-
-      showStatus(
-        error?.message ||
-        "Approved CTR PDF could not be opened.",
-        "error"
-      );
-
-    }
-
-  }
-
-  /* =====================================================
-     LOAD APPROVED CTR
+     LOAD RECORDS
   ===================================================== */
 
   async function loadApprovedCtr() {
@@ -1365,6 +1631,17 @@
       true;
 
 
+    if (refreshApprovedCtr) {
+
+      refreshApprovedCtr.disabled =
+        true;
+
+      refreshApprovedCtr.textContent =
+        "Loading...";
+
+    }
+
+
     renderLoading();
 
 
@@ -1375,15 +1652,33 @@
 
     try {
 
+      if (
+        window.ctrAuthReady
+      ) {
+
+        const authenticated =
+          await window.ctrAuthReady;
+
+
+        if (!authenticated) {
+
+          throw new Error(
+            "Authentication is required."
+          );
+
+        }
+
+      }
+
 
       const client =
-        await waitForSupabaseClient();
+        await waitForClient();
 
 
       if (!client) {
 
         throw new Error(
-          "Supabase connection is not available."
+          "Supabase connection is unavailable."
         );
 
       }
@@ -1399,11 +1694,6 @@
 
 
       if (error) {
-
-        console.error(
-          "Approved CTR feed error:",
-          error
-        );
 
         throw error;
 
@@ -1430,14 +1720,12 @@
 
       hideStatus();
 
-
     }
 
     catch (error) {
 
-
       console.error(
-        "Unable to load approved CTR:",
+        "Approved CTR load error:",
         error
       );
 
@@ -1458,13 +1746,23 @@
         "error"
       );
 
-
     }
 
     finally {
 
       loading =
         false;
+
+
+      if (refreshApprovedCtr) {
+
+        refreshApprovedCtr.disabled =
+          false;
+
+        refreshApprovedCtr.textContent =
+          "Refresh";
+
+      }
 
     }
 
@@ -1475,521 +1773,54 @@
      EVENTS
   ===================================================== */
 
-    if (approvedCtrList) {
-
-    approvedCtrList.addEventListener(
-      "click",
-      handleApprovedPdfAction
-    );
-
-  }
-  
-
-  if (approvedCtrSearch) {
-
-    approvedCtrSearch.addEventListener(
+  approvedCtrSearch
+    ?.addEventListener(
       "input",
       applySearch
     );
 
-  }
 
-
-  if (refreshApprovedCtr) {
-
-    refreshApprovedCtr.addEventListener(
+  refreshApprovedCtr
+    ?.addEventListener(
       "click",
       loadApprovedCtr
     );
-
-  }
 
 
   /* =====================================================
      START
   ===================================================== */
 
+  function start() {
+
+    cleanPage();
+
+    loadApprovedCtr();
+
+  }
+
+
   if (
-    document.readyState === "loading"
+    document.readyState ===
+    "loading"
   ) {
 
     document.addEventListener(
       "DOMContentLoaded",
-      loadApprovedCtr
+      start
     );
 
   }
 
   else {
 
-    loadApprovedCtr();
-
-  }
-  /* =========================================================
-   APPROVED SNAPSHOT -> EXISTING PDF GENERATOR ADAPTER
-========================================================= */
-
-function setupApprovedPdfCompatibility() {
-
-  const drawing =
-    getDrawingData();
-
-
-  if (!drawing) {
-    return;
-  }
-
-
-  const stationSelect =
-    document.getElementById(
-      "stationSvgRackSelect"
-    );
-
-
-  const stationHost =
-    document.getElementById(
-      "stationSvgHost"
-    );
-
-
-  const endSelect =
-    document.getElementById(
-      "locationSvgEndSelect"
-    );
-
-
-  const boxSelect =
-    document.getElementById(
-      "locationSvgBoxSelect"
-    );
-
-
-  const locationHost =
-    document.getElementById(
-      "locationSvgHost"
-    );
-
-
-  if (
-    !stationSelect ||
-    !stationHost ||
-    !endSelect ||
-    !boxSelect ||
-    !locationHost
-  ) {
-
-    console.warn(
-      "Approved PDF compatibility elements are missing."
-    );
-
-    return;
+    start();
 
   }
 
 
-  const racks =
-    getStationRacks();
+  window.reloadApprovedCtr =
+    loadApprovedCtr;
 
-
-  const ends =
-    getConnectedEnds();
-
-
-  /* =======================================================
-     STATION RACK SELECT
-  ======================================================= */
-
-  stationSelect.innerHTML =
-    "";
-
-
-  racks.forEach(
-    function (
-      rack,
-      index
-    ) {
-
-      const option =
-        document.createElement(
-          "option"
-        );
-
-
-      option.value =
-        rack.id ||
-        `station-rack-${index}`;
-
-
-      option.textContent =
-        rack.name ||
-        `K${index + 1}`;
-
-
-      stationSelect.appendChild(
-        option
-      );
-
-    }
-  );
-
-
-  function getSelectedStationRack() {
-
-    return racks.find(
-      function (
-        rack,
-        index
-      ) {
-
-        return (
-          rack.id ||
-          `station-rack-${index}`
-        ) ===
-          stationSelect.value;
-
-      }
-    ) || racks[0] || null;
-
-  }
-
-
-  function redrawApprovedStationPdf() {
-
-    stationHost.innerHTML =
-      "";
-
-
-    const rack =
-      getSelectedStationRack();
-
-
-    if (!rack) {
-      return;
-    }
-
-
-    stationHost.appendChild(
-      createRackSvg(
-        rack
-      )
-    );
-
-  }
-
-
-  stationSelect.addEventListener(
-    "change",
-    redrawApprovedStationPdf
-  );
-
-
-  /* =======================================================
-     CONNECTED END SELECT
-  ======================================================= */
-
-  endSelect.innerHTML =
-    "";
-
-
-  ends.forEach(
-    function (
-      end,
-      index
-    ) {
-
-      const option =
-        document.createElement(
-          "option"
-        );
-
-
-      option.value =
-        end.id ||
-        `approved-end-${index}`;
-
-
-      option.textContent =
-        end.name ||
-        `Connected End ${index + 1}`;
-
-
-      endSelect.appendChild(
-        option
-      );
-
-    }
-  );
-
-
-  function getSelectedEnd() {
-
-    return ends.find(
-      function (
-        end,
-        index
-      ) {
-
-        return (
-          end.id ||
-          `approved-end-${index}`
-        ) ===
-          endSelect.value;
-
-      }
-    ) || ends[0] || null;
-
-  }
-
-
-  /* =======================================================
-     LOCATION BOX SELECT
-  ======================================================= */
-
-  function populateApprovedLocationBoxes() {
-
-    boxSelect.innerHTML =
-      "";
-
-
-    const end =
-      getSelectedEnd();
-
-
-    const locations =
-      Array.isArray(
-        end?.locations
-      )
-        ? end.locations
-        : [];
-
-
-    locations.forEach(
-      function (
-        location,
-        index
-      ) {
-
-        const option =
-          document.createElement(
-            "option"
-          );
-
-
-        option.value =
-          location.id ||
-          `approved-location-${index}`;
-
-
-        option.textContent =
-          location.name ||
-          `Location Box ${index + 1}`;
-
-
-        boxSelect.appendChild(
-          option
-        );
-
-      }
-    );
-
-
-    redrawApprovedLocationPdf();
-
-  }
-
-
-  function getSelectedLocation() {
-
-    const end =
-      getSelectedEnd();
-
-
-    const locations =
-      Array.isArray(
-        end?.locations
-      )
-        ? end.locations
-        : [];
-
-
-    return locations.find(
-      function (
-        location,
-        index
-      ) {
-
-        return (
-          location.id ||
-          `approved-location-${index}`
-        ) ===
-          boxSelect.value;
-
-      }
-    ) || locations[0] || null;
-
-  }
-
-
-  function getApprovedLocationRows(
-    location
-  ) {
-
-    if (
-      Array.isArray(
-        location?.rows
-      )
-    ) {
-
-      return location.rows;
-
-    }
-
-
-    /*
-      Compatibility with older approved snapshots where
-      Location Box data contained K1/K2/... racks.
-    */
-
-    if (
-      Array.isArray(
-        location?.racks
-      )
-    ) {
-
-      const rows =
-        [];
-
-
-      location.racks.forEach(
-        function (rack) {
-
-          if (
-            Array.isArray(
-              rack?.rows
-            )
-          ) {
-
-            rows.push(
-              ...rack.rows
-            );
-
-          }
-
-        }
-      );
-
-
-      return rows;
-
-    }
-
-
-    return [];
-
-  }
-
-
-  function redrawApprovedLocationPdf() {
-
-    locationHost.innerHTML =
-      "";
-
-
-    const location =
-      getSelectedLocation();
-
-
-    if (!location) {
-      return;
-    }
-
-
-    const locationDrawing = {
-
-      name:
-        location.name ||
-        "Location Box",
-
-      rows:
-        getApprovedLocationRows(
-          location
-        )
-
-    };
-
-
-    locationHost.appendChild(
-      createRackSvg(
-        locationDrawing
-      )
-    );
-
-  }
-
-
-  endSelect.addEventListener(
-    "change",
-    function () {
-
-      populateApprovedLocationBoxes();
-
-    }
-  );
-
-
-  boxSelect.addEventListener(
-    "change",
-    redrawApprovedLocationPdf
-  );
-
-
-  /* =======================================================
-     EXISTING PDF GENERATOR COMPATIBILITY API
-
-     ctr-pdf-generator.js already calls these two APIs.
-  ======================================================= */
-
-  window.CTR_STATION_CONNECTIONS = {
-
-    ...(window.CTR_STATION_CONNECTIONS || {}),
-
-    redraw:
-      redrawApprovedStationPdf
-
-  };
-
-
-  window.CTR_LOCATION_CONNECTIONS = {
-
-    ...(window.CTR_LOCATION_CONNECTIONS || {}),
-
-    redraw:
-      redrawApprovedLocationPdf
-
-  };
-
-
-  /* =======================================================
-     INITIAL DRAW
-  ======================================================= */
-
-  redrawApprovedStationPdf();
-
-
-  populateApprovedLocationBoxes();
-
-
-  console.log(
-    "Approved PDF compatibility ready:",
-    {
-      stationRacks:
-        racks.length,
-
-      connectedEnds:
-        ends.length
-    }
-  );
-
-}
 
 })();

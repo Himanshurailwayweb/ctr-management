@@ -1,113 +1,80 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
+
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  >
 
   <title>CTR History | CTR Management</title>
 
-  <link rel="stylesheet" href="css/ctr.css">
+  <link
+    rel="stylesheet"
+    href="css/ctr.css"
+  >
+
 </head>
+
 
 <body>
 
+
 <div class="app">
 
-  <!-- SIDEBAR -->
-  <aside class="sidebar">
-
-    <div class="brand">
-      <div class="brand-logo">IR</div>
-
-      <div>
-        <h2>CTR Management</h2>
-        <span>CTR Engineering Module</span>
-      </div>
-    </div>
-
-    <nav class="sidebar-menu">
-
-      <a href="index.html">
-        <span>⌂</span>
-        CTR Overview
-      </a>
-
-      <a href="stations.html">
-        <span>🚉</span>
-        Station CTR
-      </a>
-
-      <a href="alterations.html">
-        <span>✎</span>
-        Alterations
-      </a>
-
-      <a href="approvals.html">
-        <span>⏳</span>
-        Pending Approvals
-      </a>
-
-      <a href="approved.html">
-        <span>✓</span>
-        Approved CTR / PDFs
-      </a>
-
-      <a href="history.html" class="active">
-        <span>◷</span>
-        History
-      </a>
-
-      <a href="../index.html">
-        <span>←</span>
-        Back to Main Website
-      </a>
-
-    </nav>
-
-    <div class="sidebar-bottom">
-      <p>CTR Engineering Module</p>
-      <small>West Central Railway</small>
-    </div>
-
-  </aside>
+  <!-- railway-shell.js handles complete header/navigation -->
+  <aside class="sidebar"></aside>
 
 
-  <!-- MAIN CONTENT -->
   <main class="main-content">
 
-    <section class="page-content">
+    <section class="page-content history-page">
+
+
+      <!-- ===============================================
+           BREADCRUMB
+      ================================================ -->
 
       <div class="breadcrumb">
         CTR Management / History
       </div>
 
 
-      <!-- HERO -->
+
+      <!-- ===============================================
+           HERO
+      ================================================ -->
+
       <section class="ctr-hero">
 
         <div>
 
           <span class="hero-tag">
-            CTR AUDIT TRAIL
+            CTR RECORD HISTORY
           </span>
 
-          <h2>
-            Complete CTR History
+          <h2 id="historyPageTitle">
+            CTR History
           </h2>
 
-          <p>
-            Track every station CTR revision, alteration,
-            officer action, approval and archived version.
+          <p id="historyPageDescription">
+            Select a division to view station-wise CTR history.
           </p>
 
         </div>
 
+
         <div class="hero-status">
 
-          <span>History Status</span>
+          <span>
+            HISTORY STATUS
+          </span>
 
-          <strong>
-            ● No Records Yet
+          <strong id="historyStatus">
+            ● Loading...
           </strong>
 
         </div>
@@ -115,296 +82,428 @@
       </section>
 
 
-      <!-- FILTER AREA -->
-      <section class="station-toolbar">
 
-        <div class="station-search">
+      <!-- ===============================================
+           BACK NAVIGATION
+      ================================================ -->
 
-          <label for="historySearch">
-            Search History
+      <section
+        id="historyNavigation"
+        class="history-navigation"
+        style="display:none;"
+      >
+
+        <button
+          type="button"
+          id="historyBackButton"
+          class="secondary-action"
+        >
+          ← Back
+        </button>
+
+
+        <div class="history-current-selection">
+
+          <span>
+            CURRENT SELECTION
+          </span>
+
+          <strong id="historyCurrentSelection">
+            —
+          </strong>
+
+        </div>
+
+      </section>
+
+
+
+      <!-- ===============================================
+           SEARCH TOOLBAR
+      ================================================ -->
+
+      <section
+        id="historySearchToolbar"
+        class="history-search-toolbar"
+      >
+
+        <div class="history-search-main">
+
+          <label
+            id="historySearchLabel"
+            for="historySearch"
+          >
+            Search Division
           </label>
 
           <input
-            type="text"
+            type="search"
             id="historySearch"
-            placeholder="Search station, alteration no. or user"
+            class="history-search-input"
+            placeholder="Search division name or code..."
+            autocomplete="off"
           >
 
         </div>
 
-        <div class="station-count">
 
-          <span>Total Records</span>
-          <strong>0</strong>
+        <div class="history-result-count">
+
+          <span id="historyCountLabel">
+            Divisions
+          </span>
+
+          <strong id="historyRecordCount">
+            0
+          </strong>
 
         </div>
 
       </section>
 
 
-      <!-- SUMMARY CARDS -->
-      <div class="module-heading">
 
-        <h2>History Categories</h2>
+      <!-- ===============================================
+           LEVEL 1 — DIVISIONS
+      ================================================ -->
 
-        <p>
-          Records will be grouped by status and revision type.
-        </p>
+      <section
+        id="historyDivisionSection"
+        class="history-level-section"
+      >
 
-      </div>
+        <div class="module-heading history-module-heading">
 
+          <div>
 
-      <div class="module-grid">
-
-        <!-- ALL ALTERATIONS -->
-        <article class="module-card primary-card">
-
-          <div class="card-icon">
-            ◷
-          </div>
-
-          <div class="card-content">
-
-            <span class="card-label">
-              COMPLETE LOG
+            <span class="history-section-eyebrow">
+              ORGANISATION
             </span>
 
-            <h3>
-              All Alterations
-            </h3>
+            <h2>
+              Select Division
+            </h2>
 
             <p>
-              View every CTR alteration created for all
-              configured stations.
+              Open a division to view its stations and CTR history.
             </p>
 
-            <button type="button" disabled>
-              No Alterations Yet
-            </button>
-
           </div>
 
-        </article>
+        </div>
 
 
-        <!-- APPROVAL HISTORY -->
-        <article class="module-card">
-
-          <div class="card-icon">
-            ✓
-          </div>
-
-          <div class="card-content">
-
-            <span class="card-label">
-              OFFICER ACTIONS
-            </span>
-
-            <h3>
-              Approval History
-            </h3>
-
-            <p>
-              Track review, approval, rejection and return
-              actions performed by authorized officers.
-            </p>
-
-            <button type="button" disabled>
-              No Approval History
-            </button>
-
-          </div>
-
-        </article>
+        <div
+          id="historyDivisionList"
+          class="station-list-grid"
+        ></div>
 
 
-        <!-- VERSION HISTORY -->
-        <article class="module-card">
+        <section
+          id="historyDivisionEmpty"
+          class="stations-empty-state"
+          style="display:none;"
+        >
 
-          <div class="card-icon">
-            ▤
-          </div>
-
-          <div class="card-content">
-
-            <span class="card-label">
-              VERSION CONTROL
-            </span>
-
-            <h3>
-              CTR Version History
-            </h3>
-
-            <p>
-              View Initial CTR, current, superseded and revised
-              CTR versions station-wise.
-            </p>
-
-            <button type="button" disabled>
-              No Versions Yet
-            </button>
-
-          </div>
-
-        </article>
-
-
-        <!-- CORRECTION HISTORY -->
-        <article class="module-card">
-
-          <div class="card-icon">
-            ↻
-          </div>
-
-          <div class="card-content">
-
-            <span class="card-label">
-              CORRECTION TRAIL
-            </span>
-
-            <h3>
-              Reopened / Corrected CTR
-            </h3>
-
-            <p>
-              View approved CTR records that were reopened
-              by an authorized officer for controlled correction.
-            </p>
-
-            <button type="button" disabled>
-              No Corrections Yet
-            </button>
-
-          </div>
-
-        </article>
-
-      </div>
-
-
-      <!-- FUTURE HISTORY RECORD -->
-      <section class="workflow-section">
-
-        <div class="section-title">
-
-          <h2>
-            Audit Record Structure
-          </h2>
+          <strong>
+            No divisions found
+          </strong>
 
           <p>
-            Every important CTR action will create a permanent traceable record.
+            No division matches your search.
           </p>
 
-        </div>
-
-
-        <div class="station-summary-grid">
-
-          <div class="summary-card">
-            <span>Station</span>
-            <strong>—</strong>
-          </div>
-
-          <div class="summary-card">
-            <span>Alteration No.</span>
-            <strong>—</strong>
-          </div>
-
-          <div class="summary-card">
-            <span>Action By</span>
-            <strong>—</strong>
-          </div>
-
-          <div class="summary-card">
-            <span>Date & Time</span>
-            <strong>—</strong>
-          </div>
-
-        </div>
+        </section>
 
       </section>
 
 
-      <!-- AUDIT FLOW -->
-      <section class="workflow-section">
 
-        <div class="section-title">
+      <!-- ===============================================
+           LEVEL 2 — STATIONS
+      ================================================ -->
 
-          <h2>
-            Audit Trail
-          </h2>
+      <section
+        id="historyStationSection"
+        class="history-level-section"
+        style="display:none;"
+      >
+
+        <div class="module-heading history-module-heading">
+
+          <div>
+
+            <span class="history-section-eyebrow">
+              STATIONS
+            </span>
+
+            <h2 id="historyDivisionHeading">
+              Division Stations
+            </h2>
+
+            <p>
+              Select a station to view its CTR versions and alteration history.
+            </p>
+
+          </div>
+
+        </div>
+
+
+        <div
+          id="historyStationList"
+          class="station-list-grid"
+        ></div>
+
+
+        <section
+          id="historyStationEmpty"
+          class="stations-empty-state"
+          style="display:none;"
+        >
+
+          <strong>
+            No stations found
+          </strong>
 
           <p>
-            Old and new values will remain traceable through the complete workflow.
+            No station is available in this division.
           </p>
 
-        </div>
-
-
-        <div class="workflow">
-
-          <div class="workflow-step">
-            <span>1</span>
-            <strong>Created</strong>
-            <small>User identity recorded</small>
-          </div>
-
-          <div class="workflow-arrow">
-            →
-          </div>
-
-          <div class="workflow-step">
-            <span>2</span>
-            <strong>Modified</strong>
-            <small>Old & new value stored</small>
-          </div>
-
-          <div class="workflow-arrow">
-            →
-          </div>
-
-          <div class="workflow-step">
-            <span>3</span>
-            <strong>Reviewed</strong>
-            <small>Officer remarks stored</small>
-          </div>
-
-          <div class="workflow-arrow">
-            →
-          </div>
-
-          <div class="workflow-step">
-            <span>4</span>
-            <strong>Approved</strong>
-            <small>Approval trail stored</small>
-          </div>
-
-          <div class="workflow-arrow">
-            →
-          </div>
-
-          <div class="workflow-step">
-            <span>5</span>
-            <strong>Archived</strong>
-            <small>Version & PDF retained</small>
-          </div>
-
-        </div>
+        </section>
 
       </section>
 
 
-      <!-- NOTE -->
-      <section class="station-info-note">
 
-        <strong>Permanent Record Principle</strong>
+      <!-- ===============================================
+           LEVEL 3 — STATION HISTORY
+      ================================================ -->
 
-        <p>
-          CTR history should not be treated like an ordinary editable list.
-          When a value changes, the previous value, responsible user,
-          date/time, approval information and resulting CTR version will
-          remain available in the audit trail instead of being silently deleted.
-        </p>
+      <section
+        id="historyDetailSection"
+        style="display:none;"
+      >
+
+
+        <!-- STATION HERO -->
+
+        <section class="ctr-hero history-station-hero">
+
+          <div>
+
+            <span class="hero-tag">
+              STATION HISTORY
+            </span>
+
+            <h2 id="selectedStationName">
+              Station
+            </h2>
+
+            <p id="selectedStationMeta">
+              CTR version and alteration history
+            </p>
+
+          </div>
+
+
+          <div class="hero-status">
+
+            <span>
+              CURRENT STATUS
+            </span>
+
+            <strong id="selectedStationStatus">
+              —
+            </strong>
+
+          </div>
+
+        </section>
+
+
+
+        <!-- SUMMARY -->
+
+        <div class="station-summary-grid history-summary-grid">
+
+          <div class="summary-card">
+
+            <span>
+              Station Code
+            </span>
+
+            <strong id="selectedStationCode">
+              —
+            </strong>
+
+          </div>
+
+
+          <div class="summary-card">
+
+            <span>
+              CTR Versions
+            </span>
+
+            <strong id="historyVersionCount">
+              0
+            </strong>
+
+          </div>
+
+
+          <div class="summary-card">
+
+            <span>
+              Alterations
+            </span>
+
+            <strong id="historyAlterationCount">
+              0
+            </strong>
+
+          </div>
+
+
+          <div class="summary-card">
+
+            <span>
+              Latest Version
+            </span>
+
+            <strong id="historyLatestVersion">
+              —
+            </strong>
+
+          </div>
+
+        </div>
+
+
+
+        <!-- =============================================
+             VERSION HISTORY
+        ============================================== -->
+
+        <section class="workflow-section history-record-section">
+
+          <div class="section-title">
+
+            <div>
+
+              <span class="history-section-eyebrow">
+                VERSION RECORDS
+              </span>
+
+              <h2>
+                CTR Version History
+              </h2>
+
+              <p>
+                Approved and earlier CTR versions retained separately
+                for this station.
+              </p>
+
+            </div>
+
+          </div>
+
+
+          <div
+            id="historyVersionList"
+            class="history-record-list"
+          ></div>
+
+
+          <section
+            id="historyVersionEmpty"
+            class="stations-empty-state"
+            style="display:none;"
+          >
+
+            <strong>
+              No CTR versions available
+            </strong>
+
+            <p>
+              Approved CTR versions will appear here.
+            </p>
+
+          </section>
+
+        </section>
+
+
+
+        <!-- =============================================
+             ALTERATION HISTORY
+        ============================================== -->
+
+        <section class="workflow-section history-record-section">
+
+          <div class="section-title">
+
+            <div>
+
+              <span class="history-section-eyebrow">
+                ALTERATION RECORDS
+              </span>
+
+              <h2>
+                Alteration History
+              </h2>
+
+              <p>
+                Sequence-wise alteration records for this station.
+              </p>
+
+            </div>
+
+          </div>
+
+
+          <div
+            id="historyAlterationList"
+            class="history-record-list"
+          ></div>
+
+
+          <section
+            id="historyAlterationEmpty"
+            class="stations-empty-state"
+            style="display:none;"
+          >
+
+            <strong>
+              No alterations available
+            </strong>
+
+            <p>
+              No CTR alterations have been recorded for this station.
+            </p>
+
+          </section>
+
+        </section>
+
+
+
+        <section class="station-info-note">
+
+          <strong>
+            Permanent CTR Record
+          </strong>
+
+          <p>
+            Earlier approved CTR versions remain available as
+            read-only records. The final digitally signed PDF of
+            each approved version remains available for viewing
+            and download.
+          </p>
+
+        </section>
+
 
       </section>
 
@@ -413,11 +512,27 @@
   </main>
 
 </div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+
+
+<!-- ===============================================
+     SCRIPTS
+=============================================== -->
+
+<script
+  src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
+></script>
+
 <script src="js/supabase-config.js"></script>
+
 <script src="js/auth-guard.js"></script>
+
 <script src="js/role-access.js"></script>
+
 <script src="js/railway-shell.js"></script>
+
 <script src="js/history.js"></script>
+
+
 </body>
 </html>

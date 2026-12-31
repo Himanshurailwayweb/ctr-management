@@ -967,82 +967,57 @@ let stationWorkflowStatusLoaded =
    LOAD STATION WORKFLOW STATUS
 ========================================================= */
 
-async function loadCurrentStationWorkflowStatus() {
-
-  if (
-    !currentStationId
-  ) {
-
-    stationWorkflowStatusLoaded =
-      true;
-
-    return;
-
-  }
-
-
-  try {
-        const {
-      data,
-      error
-    } =
-      await supabaseClient
-        .from(
-          "stations"
-        )
-        .select(
-          `
-            id,
-            ctr_status,
-            current_version,
-            is_active
-          `
-        )
-        .eq(
-          "id",
-          currentStationId
-        )
-        .maybeSingle();
-
-
-    if (
-      error
-    ) {
-
-      throw error;
-
-    }
-
-
-    currentStationWorkflowStatus =
-      data?.ctr_status ||
-      "INITIAL_SETUP";
-
-
-    stationWorkflowStatusLoaded =
-      true;
-
-  }
-
-  catch (error) {
-
-    console.error(
-      "Station workflow status error:",
-      error
-    );
-
-
-    stationWorkflowStatusLoaded =
-      true;
-
-  }
-
+let stationDrawingReady = false;
+let approvedDrawing = false;
+let draftSaving = false;
+let initialSaveFailed = false;
+let ctrSavedDrawingKey = "";
+let loadedDraftStamp=null;
+function draftStamp(record) {
+  if(!record)return null;
+  return JSON.stringify([record.status,record.draft_data?.savedAt || record.updated_at || record.draft_data]);
+}
+async function assertCurrentDraft(){
+  const {data,error}=await supabaseClient.from("ctr_drafts")
+    .select("draft_data,status,updated_at").eq("station_id",currentStationId).maybeSingle();
+  if(error)throw error;
+  if(loadedDraftStamp!==draftStamp(data))
+    throw Error("Another draft was saved for this station. Your changes stay in this tab. Compare with the updated draft before continuing.");
 }
 
+function stationDrawingKey(racks = stationCtrRacks, ends = connectedEnds) {
+  // SVG renderers initialize missing connection lists when a sheet opens.
+  // This harmless change does not count as a user edit.
+  return JSON.stringify([racks, ends], (key,value) =>
+    key === "connections" && Array.isArray(value) && !value.length ? undefined : value);
+}
 
-/* =========================================================
-   LOAD ALTERATION CONTEXT
-========================================================= */
+function initialDrawingSaved() {
+  return !draftSaving && !initialSaveFailed && stationDrawingReady && !isAlterationMode &&
+    currentStationWorkflowStatus === "DRAFT" && ctrSavedDrawingKey === stationDrawingKey();
+}
+
+async function loadCurrentStationWorkflowStatus() {
+  const station = await window.CTR_STATION_PAGE?.ready;
+  if (!station || station.id !== currentStationId) throw new Error("Station unavailable");
+  currentStationWorkflowStatus = station.ctr_status;
+  stationWorkflowStatusLoaded = true;
+  approvedDrawing = !isAlterationMode &&
+    window.CTR_STATION_PAGE.approvedState(currentStationWorkflowStatus);
+  if (!isAlterationMode && !approvedDrawing && !["INITIAL_SETUP","DRAFT","UNDER_APPROVAL"].includes(currentStationWorkflowStatus))
+    throw new Error("Unknown station status");
+  if (!isAlterationMode && EDITABLE_STATION_STATUSES.includes(currentStationWorkflowStatus) &&
+      Number(station.current_version)>0) {
+    window.CTR_STATION_PAGE.failOnce("A previous version exists. Check Approved CTR / PDFs before starting a new initial drawing.");
+    throw new Error("Nonzero version in initial mode");
+  }
+}
+
+function canResumeAlteration() {
+  return isAlterationMode && stationDrawingReady && currentAlterationStatus === "SUBMITTED" &&
+    window.ctrAccess?.ready && (window.ctrAccess.isSystemAdmin() ||
+      window.ctrAccess.hasStationRole(currentStationId, ALTERATION_DRAFT_EDITOR_ROLES));
+}
 
 async function loadCurrentAlterationContext() {
 
@@ -1131,6 +1106,7 @@ async function loadCurrentAlterationContext() {
 ========================================================= */
 
 function canEditCurrentStationDraft() {
+  if (!stationDrawingReady || approvedDrawing || !stationWorkflowStatusLoaded) return false;
 
   if (
     !currentStationId ||
@@ -1322,8 +1298,13 @@ function requireCurrentStationDraftEdit() {
 
 function applyStationBuilderAccessMode() {
 
-  const editable =
-    canEditCurrentStationDraft();
+  const editable = canEditCurrentStationDraft();
+  const resumeAllowed = canResumeAlteration();
+  const canModify = Boolean(stationDrawingReady && approvedDrawing &&
+    window.CTR_STATION_PAGE.hasApproved() &&
+    ["APPROVED","BASELINE_APPROVED"].includes(currentStationWorkflowStatus) &&
+    window.ctrAccess?.ready && (window.ctrAccess.isSystemAdmin() ||
+      window.ctrAccess.hasStationRole(currentStationId, ALTERATION_DRAFT_EDITOR_ROLES)));
 
 
   document.body.dataset.stationEditMode =
@@ -1355,8 +1336,7 @@ function applyStationBuilderAccessMode() {
     .forEach(
       function (element) {
 
-        element.hidden =
-          !editable;
+        element.hidden = !editable || (isAlterationMode && element.id === "submitForApproval");
 
       }
     );
@@ -1374,8 +1354,7 @@ function applyStationBuilderAccessMode() {
       isAlterationMode
     ) {
 
-      initialDataEntryButton.hidden =
-        false;
+      initialDataEntryButton.hidden = !editable;
 
 
       initialDataEntryButton.textContent =
@@ -1418,22 +1397,33 @@ function applyStationBuilderAccessMode() {
   }
 
 
-  const modifyButton =
-    document.getElementById(
-      "modifyCtrButton"
-    );
+  /* =========================================================
+   MODIFY / CREATE ALTERATION
+========================================================= */
 
-
-  if (
-    modifyButton &&
-    isAlterationMode
-  ) {
-
-    modifyButton.hidden =
-      true;
-
+  const modifyButton = document.getElementById("modifyCtrButton");
+  if (modifyButton) {
+    modifyButton.hidden = !canModify;
+    modifyButton.disabled = !canModify;
+    modifyButton.title = "Create a working copy of the latest approved CTR";
+    modifyButton.onclick = canModify ? () => {
+      const target = new URL("alterations.html",window.location.href);
+      target.searchParams.set("station",currentStationId);
+      target.searchParams.set("create","1");
+      window.location.href = target.toString();
+    } : null;
   }
-
+  const send = document.getElementById("submitAlterationForApproval");
+  if (send) {
+    send.hidden = !(editable || resumeAllowed);
+    send.disabled = send.hidden || alterationSubmitBusy || draftSaving;
+    if (!alterationSubmitBusy) send.textContent = resumeAllowed ? "Continue Submission" : "Submit for Approval";
+  }
+  if (stationDrawingReady) window.CTR_STATION_PAGE.update({
+    status:isAlterationMode ? currentAlterationStatus : currentStationWorkflowStatus,
+    alteration:isAlterationMode,editable,canModify,racks:stationCtrRacks,ends:connectedEnds,
+    recoverable:resumeAllowed
+  });
 
   const editElements =
     document.querySelectorAll(
@@ -1536,13 +1526,7 @@ function scheduleStationAccessApply() {
           null;
 
 
-        if (
-          window.ctrAccess?.ready
-        ) {
-
-          applyStationBuilderAccessMode();
-
-        }
+        applyStationBuilderAccessMode();
 
       }
     );
@@ -1737,343 +1721,1067 @@ function closeEditor() {
 
 }
 
+/* =========================================================
+   GLOBAL CONDUCTOR / TERMINAL MOVEMENT
 
-function saveTerminalData() {
+   Same conductor connection can exist at only one terminal.
 
-  if (
-    !requireCurrentStationDraftEdit()
-  ) {
-    return;
+   Identity:
+   Circuit Particular
+   + Connected Location
+   + Connected Terminal / Conductor
+========================================================= */
+
+function normalizeConductorValue(
+  value
+) {
+
+  return String(
+    value || ""
+  )
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+
+}
+
+
+function getConductorKey(
+  terminal
+) {
+
+  if (!terminal) {
+
+    return null;
+
   }
 
 
   if (
-    !selectedTerminal
+    String(
+      terminal.status || ""
+    ).toUpperCase() !==
+    "IN USE"
   ) {
-    return;
+
+    return null;
+
   }
 
 
-  /* =====================================================
-     FIND THE REAL TERMINAL INSIDE MASTER CTR DATA
+  const particular =
+    normalizeConductorValue(
+      terminal.particular
+    );
 
-     Important:
-     The terminal opened by drawing/UI may sometimes be a
-     rendered/copied object. We therefore locate the real
-     terminal again inside stationCtrRacks / connectedEnds
-     before applying changes.
-  ===================================================== */
 
-  let realTerminal =
-    null;
+  const connectedLocation =
+    normalizeConductorValue(
+      terminal.locationBox
+    );
 
+
+  const connectedTerminal =
+    normalizeConductorValue(
+      terminal.locationTerminal
+    );
+
+
+  /*
+     All three together identify the actual
+     conductor / circuit connection.
+
+     Incomplete entries are not automatically moved
+     because they may not uniquely identify a conductor.
+  */
 
   if (
-    selectedTerminalOwner ===
-    "location"
+    !particular ||
+    !connectedLocation ||
+    !connectedTerminal
   ) {
 
-    for (
-      const end of connectedEnds
-    ) {
+    return null;
 
-      const location =
-        (
-          end.locations ||
-          []
-        ).find(
-          function (item) {
-
-            return (
-              item.id ===
-              selectedTerminalRack?.id
-            );
-
-          }
-        );
+  }
 
 
-      if (
-        !location
-      ) {
-        continue;
-      }
+  return [
+    particular,
+    connectedLocation,
+    connectedTerminal
+  ].join("||");
+
+}
 
 
-      const row =
-        (
-          location.rows ||
-          []
-        ).find(
-          function (item) {
+/* =========================================================
+   WALK THROUGH ENTIRE CTR
 
-            return (
-              item.id ===
-              selectedTerminalRow?.id
-            );
+   - Station CTR racks
+   - All connected ends
+   - All location boxes
+========================================================= */
 
-          }
-        );
+function forEachCtrTerminal(
+  callback
+) {
 
+  /* -----------------------------------------------------
+     STATION CTR
+  ----------------------------------------------------- */
 
-      if (
-        !row
-      ) {
-        continue;
-      }
+  stationCtrRacks.forEach(
+    function (rack) {
 
+      (
+        rack.rows ||
+        []
+      ).forEach(
+        function (row) {
 
-      realTerminal =
-        (
-          row.terminals ||
-          []
-        ).find(
-          function (item) {
-
-            return (
-              item.id ===
-              selectedTerminal.id
-            );
-
-          }
-        );
-
-
-      if (
-        !realTerminal
-      ) {
-
-        realTerminal =
           (
             row.terminals ||
             []
-          ).find(
-            function (item) {
+          ).forEach(
+            function (terminal) {
 
-              return (
-                item.number ===
-                selectedTerminal.number
+              callback(
+                terminal,
+                {
+                  owner:
+                    "station",
+
+                  rack:
+                    rack,
+
+                  row:
+                    row
+                }
               );
 
             }
-          );
-
-      }
-
-
-      if (
-        realTerminal
-      ) {
-        break;
-      }
-
-    }
-
-  }
-
-  else {
-
-    const rack =
-      stationCtrRacks.find(
-        function (item) {
-
-          return (
-            item.id ===
-            selectedTerminalRack?.id
           );
 
         }
       );
 
-
-    const row =
-      rack
-        ?.rows
-        ?.find(
-          function (item) {
-
-            return (
-              item.id ===
-              selectedTerminalRow?.id
-            );
-
-          }
-        );
+    }
+  );
 
 
-    if (
-      row
-    ) {
+  /* -----------------------------------------------------
+     LOCATION BOXES
+  ----------------------------------------------------- */
 
-      realTerminal =
-        row.terminals.find(
-          function (item) {
+  connectedEnds.forEach(
+    function (end) {
 
-            return (
-              item.id ===
-              selectedTerminal.id
-            );
+      (
+        end.locations ||
+        []
+      ).forEach(
+        function (location) {
 
-          }
-        );
+          (
+            location.rows ||
+            []
+          ).forEach(
+            function (row) {
 
+              (
+                row.terminals ||
+                []
+              ).forEach(
+                function (terminal) {
 
-      if (
-        !realTerminal
-      ) {
+                  callback(
+                    terminal,
+                    {
+                      owner:
+                        "location",
 
-        realTerminal =
-          row.terminals.find(
-            function (item) {
+                      end:
+                        end,
 
-              return (
-                item.number ===
-                selectedTerminal.number
+                      location:
+                        location,
+
+                      row:
+                        row
+                    }
+                  );
+
+                }
               );
 
             }
           );
 
-      }
+        }
+      );
 
     }
+  );
+
+}
+
+
+/* =========================================================
+   CLEAR OLD TERMINAL
+========================================================= */
+
+function makeTerminalSpare(
+  terminal
+) {
+
+  if (!terminal) {
+
+    return;
 
   }
 
 
-  /*
-     Fallback only if the selected terminal already is the
-     real model object.
-  */
+  terminal.status =
+    "SPARE";
+
+  terminal.particular =
+    "";
+
+  terminal.locationBox =
+    "";
+
+  terminal.locationTerminal =
+    "";
+
+  terminal.remarks =
+    "";
+
+}
+
+
+/* =========================================================
+   MOVE CONDUCTOR GLOBALLY
+
+   When same conductor is saved at a new terminal,
+   old terminal automatically becomes SPARE.
+========================================================= */
+
+function moveConductorToTerminal(
+  targetTerminal,
+  newValues
+) {
+
+  const temporaryTerminal = {
+
+    status:
+      newValues.status,
+
+    particular:
+      newValues.particular,
+
+    locationBox:
+      newValues.locationBox,
+
+    locationTerminal:
+      newValues.locationTerminal
+
+  };
+
+
+  const newConductorKey =
+    getConductorKey(
+      temporaryTerminal
+    );
+
+
+  let clearedCount =
+    0;
+
 
   if (
-    !realTerminal
+    newConductorKey
   ) {
 
-    realTerminal =
-      selectedTerminal;
+    forEachCtrTerminal(
+      function (
+        terminal
+      ) {
+
+        /*
+           Do not compare destination terminal
+           against itself.
+        */
+
+        if (
+          terminal ===
+          targetTerminal
+        ) {
+
+          return;
+
+        }
+
+
+        const existingKey =
+          getConductorKey(
+            terminal
+          );
+
+
+        if (
+          existingKey &&
+          existingKey ===
+            newConductorKey
+        ) {
+
+          makeTerminalSpare(
+            terminal
+          );
+
+
+          clearedCount++;
+
+        }
+
+      }
+    );
 
   }
 
 
   /* =====================================================
-     APPLY EDITED VALUES TO MASTER DATA
+     APPLY VALUES TO NEW TERMINAL
   ===================================================== */
 
-  realTerminal.particular =
-    circuitParticular
-      ?.value
-      ?.trim() ||
-    "";
+  targetTerminal.particular =
+    newValues.particular;
+
+  targetTerminal.locationBox =
+    newValues.locationBox;
+
+  targetTerminal.locationTerminal =
+    newValues.locationTerminal;
+
+  targetTerminal.status =
+    newValues.status;
+
+  targetTerminal.remarks =
+    newValues.remarks;
 
 
-  realTerminal.locationBox =
-    locationBox
-      ?.value
-      ?.trim() ||
-    "";
+  return clearedCount;
+
+}
+/* =========================================================
+   VALIDATE GLOBAL CONDUCTOR DUPLICATES
+========================================================= */
+
+function findDuplicateConductorAssignments() {
+
+  const conductorMap =
+    new Map();
 
 
-  realTerminal.locationTerminal =
-    locationTerminal
-      ?.value
-      ?.trim() ||
-    "";
+  const duplicates =
+    [];
 
 
-  realTerminal.status =
-    terminalStatus
-      ?.value ||
-    "SPARE";
+  forEachCtrTerminal(
+    function (
+      terminal,
+      context
+    ) {
+
+      const key =
+        getConductorKey(
+          terminal
+        );
 
 
-  realTerminal.remarks =
-    terminalRemarks
-      ?.value
-      ?.trim() ||
-    "";
+      if (!key) {
+        return;
+      }
 
 
-  /*
-     Keep selected object synchronized as well.
-  */
+      if (
+        conductorMap.has(
+          key
+        )
+      ) {
 
-  if (
-    selectedTerminal !==
-    realTerminal
-  ) {
-
-    selectedTerminal.particular =
-      realTerminal.particular;
-
-    selectedTerminal.locationBox =
-      realTerminal.locationBox;
-
-    selectedTerminal.locationTerminal =
-      realTerminal.locationTerminal;
-
-    selectedTerminal.status =
-      realTerminal.status;
-
-    selectedTerminal.remarks =
-      realTerminal.remarks;
-
-  }
+        duplicates.push({
+          key,
+          first:
+            conductorMap.get(
+              key
+            ),
+          duplicate: {
+            terminal,
+            context
+          }
+        });
 
 
-  console.log(
-    "CTR terminal committed to master data:",
-    {
-      owner:
-        selectedTerminalOwner,
+        return;
 
-      terminalId:
-        realTerminal.id,
+      }
 
-      number:
-        realTerminal.number,
 
-      status:
-        realTerminal.status,
+      conductorMap.set(
+        key,
+        {
+          terminal,
+          context
+        }
+      );
 
-      particular:
-        realTerminal.particular,
-
-      remarks:
-        realTerminal.remarks
     }
   );
 
 
-  const owner =
-    selectedTerminalOwner;
+  return duplicates;
+
+}
 
 
-  closeEditor();
+
+/* =========================================================
+   GLOBAL CTR CONDUCTOR MANAGEMENT
+
+   Conductor identity:
+   IN USE
+   + Particular
+   + Connected Location
+   + Connected Terminal / Conductor
+
+   Scope:
+   - All Station CTR racks
+   - All Connected Ends
+   - All Location Boxes
+========================================================= */
+
+function normalizeConductorValue(value) {
+
+  return String(
+    value ?? ""
+  )
+    .trim()
+    .replace(
+      /\s+/g,
+      " "
+    )
+    .toUpperCase();
+
+}
+
+
+/* =========================================================
+   BUILD UNIQUE CONDUCTOR KEY
+========================================================= */
+
+function getConductorKeyFromValues(
+  status,
+  particular,
+  locationBoxValue,
+  locationTerminalValue
+) {
+
+  const normalizedStatus =
+    normalizeConductorValue(
+      status
+    );
+
+
+  const normalizedParticular =
+    normalizeConductorValue(
+      particular
+    );
+
+
+  const normalizedLocationBox =
+    normalizeConductorValue(
+      locationBoxValue
+    );
+
+
+  const normalizedLocationTerminal =
+    normalizeConductorValue(
+      locationTerminalValue
+    );
+
+
+  /*
+     Only an actual IN USE conductor receives
+     a global conductor identity.
+  */
+
+  if (
+    normalizedStatus !==
+    "IN USE"
+  ) {
+
+    return null;
+
+  }
 
 
   if (
-    owner ===
-    "location"
+    !normalizedParticular ||
+    !normalizedLocationBox ||
+    !normalizedLocationTerminal
   ) {
 
-    renderConnectedEnds();
-
-    window
-      .CTR_LOCATION_SVG_VIEW
-      ?.refresh?.();
+    return null;
 
   }
 
-  else {
 
-    renderStationCtrRacks();
+  return [
+    normalizedParticular,
+    normalizedLocationBox,
+    normalizedLocationTerminal
+  ].join(
+    "||"
+  );
 
-    window
-      .CTR_STATION_SVG_VIEW
-      ?.refresh?.();
+}
+
+
+function getTerminalConductorKey(
+  terminal
+) {
+
+  if (!terminal) {
+
+    return null;
 
   }
+
+
+  return getConductorKeyFromValues(
+    terminal.status,
+    terminal.particular,
+    terminal.locationBox,
+    terminal.locationTerminal
+  );
+
+}
+
+
+/* =========================================================
+   SCAN EVERY TERMINAL IN COMPLETE CTR
+========================================================= */
+
+function forEachCtrTerminal(
+  callback
+) {
+
+  if (
+    typeof callback !==
+    "function"
+  ) {
+
+    return;
+
+  }
+
+
+  /* -------------------------------------------------------
+     STATION CTR RACKS
+  ------------------------------------------------------- */
+
+  stationCtrRacks.forEach(
+    function (rack) {
+
+      (
+        rack.rows ||
+        []
+      ).forEach(
+        function (row) {
+
+          (
+            row.terminals ||
+            []
+          ).forEach(
+            function (terminal) {
+
+              callback(
+                terminal,
+                {
+                  owner:
+                    "station",
+
+                  rack:
+                    rack,
+
+                  row:
+                    row,
+
+                  end:
+                    null,
+
+                  location:
+                    null
+                }
+              );
+
+            }
+          );
+
+        }
+      );
+
+    }
+  );
+
+
+  /* -------------------------------------------------------
+     CONNECTED ENDS / LOCATION BOXES
+  ------------------------------------------------------- */
+
+  connectedEnds.forEach(
+    function (end) {
+
+      (
+        end.locations ||
+        []
+      ).forEach(
+        function (location) {
+
+          (
+            location.rows ||
+            []
+          ).forEach(
+            function (row) {
+
+              (
+                row.terminals ||
+                []
+              ).forEach(
+                function (terminal) {
+
+                  callback(
+                    terminal,
+                    {
+                      owner:
+                        "location",
+
+                      rack:
+                        null,
+
+                      row:
+                        row,
+
+                      end:
+                        end,
+
+                      location:
+                        location
+                    }
+                  );
+
+                }
+              );
+
+            }
+          );
+
+        }
+      );
+
+    }
+  );
+
+}
+
+
+/* =========================================================
+   MAKE TERMINAL SPARE
+========================================================= */
+
+function makeTerminalSpare(
+  terminal
+) {
+
+  if (!terminal) {
+
+    return;
+
+  }
+
+
+  terminal.status =
+    "SPARE";
+
+
+  terminal.particular =
+    "";
+
+
+  terminal.locationBox =
+    "";
+
+
+  terminal.locationTerminal =
+    "";
+
+
+  terminal.remarks =
+    "";
+
+}
+
+
+/* =========================================================
+   MOVE CONDUCTOR GLOBALLY
+
+   If the same conductor already exists elsewhere,
+   its previous terminal automatically becomes SPARE.
+========================================================= */
+
+function moveConductorToTerminal(
+  targetTerminal,
+  values
+) {
+
+  if (
+    !targetTerminal ||
+    !values
+  ) {
+
+    return;
+
+  }
+
+
+  const conductorKey =
+    getConductorKeyFromValues(
+      values.status,
+      values.particular,
+      values.locationBox,
+      values.locationTerminal
+    );
+
+
+  /*
+     SPARE or incomplete entry:
+     simply update the selected terminal.
+  */
+
+  if (!conductorKey) {
+
+    targetTerminal.status =
+      values.status ||
+      "SPARE";
+
+
+    targetTerminal.particular =
+      values.particular ||
+      "";
+
+
+    targetTerminal.locationBox =
+      values.locationBox ||
+      "";
+
+
+    targetTerminal.locationTerminal =
+      values.locationTerminal ||
+      "";
+
+
+    targetTerminal.remarks =
+      values.remarks ||
+      "";
+
+
+    return;
+
+  }
+
+
+  /*
+     Search entire CTR.
+
+     Any previous terminal carrying the SAME
+     conductor becomes SPARE.
+  */
+
+  forEachCtrTerminal(
+    function (terminal) {
+
+      if (
+        terminal ===
+        targetTerminal
+      ) {
+
+        return;
+
+      }
+
+
+      const existingKey =
+        getTerminalConductorKey(
+          terminal
+        );
+
+
+      if (
+        existingKey ===
+        conductorKey
+      ) {
+
+        makeTerminalSpare(
+          terminal
+        );
+
+      }
+
+    }
+  );
+
+
+  /*
+     Assign conductor to new terminal.
+  */
+
+  targetTerminal.status =
+    "IN USE";
+
+
+  targetTerminal.particular =
+    values.particular;
+
+
+  targetTerminal.locationBox =
+    values.locationBox;
+
+
+  targetTerminal.locationTerminal =
+    values.locationTerminal;
+
+
+  targetTerminal.remarks =
+    values.remarks ||
+    "";
+
+}
+
+
+/* =========================================================
+   FIND DUPLICATE CONDUCTOR ASSIGNMENTS
+========================================================= */
+
+function findDuplicateConductorAssignments() {
+
+  const conductorMap =
+    new Map();
+
+
+  forEachCtrTerminal(
+    function (
+      terminal,
+      context
+    ) {
+
+      const key =
+        getTerminalConductorKey(
+          terminal
+        );
+
+
+      if (!key) {
+
+        return;
+
+      }
+
+
+      let label =
+        "";
+
+
+      if (
+        context.owner ===
+        "station"
+      ) {
+
+        label =
+          `${
+            context.rack?.name ||
+            "Station CTR"
+          } / Row ${
+            context.row?.label ||
+            "—"
+          } / Terminal ${
+            terminal.number ||
+            "—"
+          }`;
+
+      }
+
+      else {
+
+        label =
+          `${
+            context.end?.name ||
+            "Connected End"
+          } / ${
+            context.location?.name ||
+            "Location Box"
+          } / Row ${
+            context.row?.label ||
+            "—"
+          } / Terminal ${
+            terminal.number ||
+            "—"
+          }`;
+
+      }
+
+
+      if (
+        !conductorMap.has(
+          key
+        )
+      ) {
+
+        conductorMap.set(
+          key,
+          []
+        );
+
+      }
+
+
+      conductorMap
+        .get(
+          key
+        )
+        .push(
+          {
+            terminal:
+              terminal,
+
+            context:
+              context,
+
+            label:
+              label
+          }
+        );
+
+    }
+  );
+
+
+  return Array
+    .from(
+      conductorMap.entries()
+    )
+    .filter(
+      function (
+        [
+          key,
+          assignments
+        ]
+      ) {
+
+        return (
+          Boolean(key) &&
+          assignments.length > 1
+        );
+
+      }
+    )
+    .map(
+      function (
+        [
+          key,
+          assignments
+        ]
+      ) {
+
+        return {
+          key:
+            key,
+
+          assignments:
+            assignments
+        };
+
+      }
+    );
+
+}
+
+
+/* =========================================================
+   VALIDATE COMPLETE CTR
+========================================================= */
+
+function validateCtrConductorAssignments(
+  showAlert = true
+) {
+
+  const duplicates =
+    findDuplicateConductorAssignments();
+
+
+  if (
+    duplicates.length ===
+    0
+  ) {
+
+    return true;
+
+  }
+
+
+  if (showAlert) {
+
+    const details =
+      duplicates
+        .slice(
+          0,
+          5
+        )
+        .map(
+          function (
+            duplicate,
+            index
+          ) {
+
+            return (
+              `${index + 1}. ` +
+              duplicate.assignments
+                .map(
+                  assignment =>
+                    assignment.label
+                )
+                .join(
+                  " ↔ "
+                )
+            );
+
+          }
+        )
+        .join(
+          "\n"
+        );
+
+
+    alert(
+      "Duplicate conductor assignment detected.\n\n" +
+      details +
+      "\n\nEach IN USE conductor can exist at only one CTR terminal."
+    );
+
+  }
+
+
+  return false;
 
 }
 
@@ -3180,6 +3888,7 @@ function buildRowBlock(
 ========================================================= */
 
 function renderStationCtrRacks() {
+  if (document.getElementById("ctrDesk")) return;
 
   if (
     !stationCtrRacksContainer
@@ -3194,7 +3903,8 @@ function renderStationCtrRacks() {
     document.createDocumentFragment();
 
 
-  stationCtrRacks.forEach(
+  const displayRacks=window.CTRSHEETS?.orderedRacks(stationCtrRacks) || stationCtrRacks;
+  displayRacks.forEach(
     function (rack) {
 
       const card =
@@ -3919,6 +4629,7 @@ function createLocationRackView(
 ========================================================= */
 
 function renderConnectedEnds() {
+  if (document.getElementById("ctrDesk")) return;
 
   if (
     !connectedEndsContainer
@@ -4639,15 +5350,9 @@ function normalizeRack(
             createId();
 
 
-          terminal.number =
-            String(
-              terminalIndex + 1
-            )
-              .padStart(
-                2,
-                "0"
-              );
-
+          if (terminal.number == null || String(terminal.number).trim() === "") {
+            terminal.number = String(terminalIndex + 1).padStart(2,"0");
+          }
 
           terminal.status =
             terminal.status ||
@@ -5205,6 +5910,7 @@ async function saveAlterationDraftSnapshot(
 ========================================================= */
 
 async function saveCtrDraft() {
+  if (draftSaving || alterationSubmitBusy) return;
 
   if (
     !requireCurrentStationDraftEdit()
@@ -5213,6 +5919,7 @@ async function saveCtrDraft() {
     return;
 
   }
+  
 
 
   if (
@@ -5226,14 +5933,19 @@ async function saveCtrDraft() {
     return;
 
   }
-
-
   if (
-    saveCtrDraftButton
-  ) {
+  !validateCtrConductorAssignments()
+) {
 
-    saveCtrDraftButton.disabled =
-      true;
+  return;
+
+}
+
+
+  draftSaving = true;
+  if (!isAlterationMode) initialSaveFailed = true;
+  if (saveCtrDraftButton) {
+    saveCtrDraftButton.disabled = true;
 
 
     saveCtrDraftButton.textContent =
@@ -5268,6 +5980,23 @@ async function saveCtrDraft() {
       saveTerminalData();
 
     }
+    /* =====================================================
+   GLOBAL CONDUCTOR DUPLICATE CHECK
+===================================================== */
+
+if (
+  !validateCtrConductorAssignments(
+    true
+  )
+) {
+
+  setDraftStatus(
+    "Duplicate conductor assignment must be corrected before continuing."
+  );
+
+  return;
+
+}
 
 
     /*
@@ -5298,6 +6027,7 @@ async function saveCtrDraft() {
 
 
     const draftData = {
+      stationId: currentStationId,
 
       schemaVersion:
         2,
@@ -5366,6 +6096,7 @@ async function saveCtrDraft() {
        NORMAL INITIAL CTR SAVE
     ===================================================== */
 
+    await assertCurrentDraft();
     const {
       error
     } =
@@ -5407,6 +6138,7 @@ async function saveCtrDraft() {
     }
 
 
+    loadedDraftStamp=draftStamp({draft_data:draftData,status:"DRAFT"});
     const {
       data:
         stationStatus,
@@ -5435,18 +6167,17 @@ async function saveCtrDraft() {
     }
 
 
-    currentStationWorkflowStatus =
-      typeof stationStatus ===
-      "string"
-
-        ? stationStatus
-
-        : "DRAFT";
-
-
-    stationWorkflowStatusLoaded =
-      true;
-
+    if (stationStatus === false || stationStatus?.success === false) {
+      throw new Error("The station did not accept this draft. Refresh before preparing approval.");
+    }
+    currentStationWorkflowStatus = typeof stationStatus === "string" ? stationStatus : "DRAFT";
+    stationWorkflowStatusLoaded = true;
+    if (currentStationWorkflowStatus !== "DRAFT") {
+      scheduleStationAccessApply();
+      throw new Error("Station status changed. Reload this drawing before continuing.");
+    }
+    initialSaveFailed = false;
+    ctrSavedDrawingKey = stationDrawingKey(draftData.stationCtrRacks, draftData.connectedEnds);
 
     setDraftStatus(
       `Saved: ${new Date(
@@ -5493,7 +6224,8 @@ async function saveCtrDraft() {
   }
 
   finally {
-
+    draftSaving = false;
+    scheduleStationAccessApply();
     if (
       saveCtrDraftButton
     ) {
@@ -5508,6 +6240,195 @@ async function saveCtrDraft() {
     }
 
   }
+
+}
+
+/* =========================================================
+   GET / CREATE ALTERATION WORKFLOW FOR SUBMISSION
+
+   DRAFT
+   → create new workflow
+
+   RETURNED_FOR_CORRECTION
+   → reuse same existing workflow
+========================================================= */
+
+async function getAlterationWorkflowForSubmission() {
+
+  if (
+    !currentAlterationId
+  ) {
+
+    throw new Error(
+      "Alteration ID is missing."
+    );
+
+  }
+
+
+  /* =====================================================
+     RETURNED FOR CORRECTION
+
+     IMPORTANT:
+     - Existing workflow reuse hoga.
+     - New workflow create nahi hoga.
+     - Same frozen approval route rahega.
+  ===================================================== */
+
+  if (
+    currentAlterationStatus ===
+    "RETURNED_FOR_CORRECTION"
+  ) {
+
+    const {
+      data,
+      error
+    } =
+      await supabaseClient.rpc(
+        "prepare_alteration_resubmission",
+        {
+          p_alteration_id:
+            currentAlterationId
+        }
+      );
+
+
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    if (
+      !data ||
+      data.success !== true ||
+      !data.workflow_id
+    ) {
+
+      throw new Error(
+        "Returned CTR alteration could not be prepared for resubmission."
+      );
+
+    }
+
+
+    /*
+       Backend has now restored the SAME workflow
+       to PREPARATION.
+    */
+
+    currentAlterationStatus =
+      data.alteration_status ||
+      "SUBMITTED";
+
+
+    const workflow =
+      await getCurrentAlterationWorkflow();
+
+
+    if (!workflow) {
+
+      throw new Error(
+        "Existing alteration workflow could not be reloaded after correction preparation."
+      );
+
+    }
+
+
+    if (
+      workflow.id !==
+      data.workflow_id
+    ) {
+
+      throw new Error(
+        "Correction workflow mismatch detected."
+      );
+
+    }
+
+
+    return workflow;
+
+  }
+
+
+  /* =====================================================
+     FIRST SUBMISSION
+
+     Only a normal DRAFT creates the workflow.
+  ===================================================== */
+
+  if (
+    currentAlterationStatus ===
+    "DRAFT"
+  ) {
+
+    const {
+      data,
+      error
+    } =
+      await supabaseClient.rpc(
+        "submit_ctr_alteration",
+        {
+          p_alteration_id:
+            currentAlterationId
+        }
+      );
+
+
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    currentAlterationStatus =
+      typeof data === "string"
+        ? data
+        : "SUBMITTED";
+
+
+    const workflow =
+      await getCurrentAlterationWorkflow();
+
+
+    if (!workflow) {
+
+      throw new Error(
+        "Alteration was submitted but its approval workflow could not be found."
+      );
+
+    }
+
+
+    return workflow;
+
+  }
+
+
+  /* =====================================================
+     RETRY SAFETY
+
+     If submission already happened, do not create another
+     workflow. Reuse the current active workflow.
+  ===================================================== */
+
+  const workflow =
+    await getCurrentAlterationWorkflow();
+
+
+  if (workflow) {
+
+    return workflow;
+
+  }
+
+
+  throw new Error(
+    `Alteration cannot be submitted while status is ${currentAlterationStatus || "unknown"}.`
+  );
 
 }
 /* =========================================================
@@ -5550,25 +6471,25 @@ async function loadCtrDraft() {
         await loadCurrentAlterationContext();
 
 
-      if (
-        !alterationData?.draft_data ||
-        typeof alterationData.draft_data !==
-        "object"
-      ) {
-
-        throw new Error(
-          "Alteration working copy has no CTR snapshot."
-        );
-
+      const source=alterationData.draft_data;
+      let drawing=source?.drawing ?? source?.draft_data ?? source;
+      // Only an empty, unedited draft may inherit its confirmed base. Never
+      // replace partial, returned or saved user work with a different version.
+      if(currentAlterationStatus==="DRAFT" && (source==null ||
+          (typeof source==="object"&&!Array.isArray(source)&&Object.keys(source).length===0))){
+        const {data:record,error}=await supabaseClient.from("alterations")
+          .select("id,station_id,base_version_id,status")
+          .eq("id",currentAlterationId).eq("station_id",currentStationId).maybeSingle();
+        if(error)throw error;
+        if(!record?.base_version_id||record.status!=="DRAFT")throw Error("Cannot confirm the base CTR.");
+        drawing=await window.CTR_STATION_PAGE.loadApproved(record.base_version_id);
       }
-
-
-      applyDraftData(
-        cloneCtrData(
-          alterationData.draft_data
-        )
-      );
-
+      for(const part of [source,drawing]){
+        if([part?.stationId,part?.station_id].some(id=>id && id!==currentStationId))
+          throw Error("This working copy belongs to another station.");
+      }
+      window.CTR_STATION_PAGE.validateDrawing(drawing);
+      applyDraftData(cloneCtrData(drawing));
 
       const savedDate =
         alterationData.updated_at
@@ -5603,9 +6524,7 @@ async function loadCtrDraft() {
             currentAlterationStatus,
 
           savedAt:
-            alterationData
-              .draft_data
-              ?.savedAt ||
+            drawing?.savedAt ||
             null
 
         }
@@ -5616,6 +6535,24 @@ async function loadCtrDraft() {
 
     }
 
+
+    if (approvedDrawing) {
+      const snapshot = await window.CTR_STATION_PAGE.loadApproved();
+      // Read the approved data verbatim. Never synthesize terminals or boxes.
+      const copy = cloneCtrData(snapshot);
+      for (const end of copy.connectedEnds) {
+        for (const box of end.locations) {
+          if (!box.rows?.length && box.racks?.length) {
+            box.rows = box.racks.flatMap(rack=>rack.rows);
+            if (!box.fuseDetails?.length) box.fuseDetails = box.racks.flatMap(rack=>rack.fuseDetails || []);
+          }
+        }
+      }
+      stationCtrRacks.splice(0, stationCtrRacks.length, ...copy.stationCtrRacks);
+      connectedEnds.splice(0, connectedEnds.length, ...copy.connectedEnds);
+      setDraftStatus("Approved drawing opened in read-only mode");
+      return;
+    }
 
     /* =====================================================
        NORMAL INITIAL CTR DRAFT
@@ -5656,6 +6593,8 @@ async function loadCtrDraft() {
       !data
     ) {
 
+      if (currentStationWorkflowStatus !== "INITIAL_SETUP")
+        throw new Error("The saved draft was not available");
       setDraftStatus(
         "No saved draft yet"
       );
@@ -5665,6 +6604,10 @@ async function loadCtrDraft() {
     }
 
 
+    loadedDraftStamp=draftStamp(data);
+    if ((data.draft_data?.stationId && data.draft_data.stationId !== currentStationId) || (data.draft_data?.station_id && data.draft_data.station_id !== currentStationId))
+      throw new Error("Wrong station in draft");
+    window.CTR_STATION_PAGE.validateDrawing(data.draft_data);
     applyDraftData(
       cloneCtrData(
         data.draft_data
@@ -5672,6 +6615,8 @@ async function loadCtrDraft() {
     );
 
 
+    if (currentStationWorkflowStatus === "DRAFT" && data.status === "DRAFT")
+      ctrSavedDrawingKey = stationDrawingKey();
     if (
       data.updated_at
     ) {
@@ -5723,6 +6668,7 @@ async function loadCtrDraft() {
 ========================================================= */
 
 async function resetCtrDraft() {
+  if (draftSaving || alterationSubmitBusy) return;
 
   /*
      Alteration mode me blank reset allow nahi hai.
@@ -5753,144 +6699,18 @@ async function resetCtrDraft() {
   }
 
 
-  if (
-    !confirm(
-      "Reset this CTR draft?"
-    )
-  ) {
-
-    return;
-
-  }
-
-
-  try {
-
-    const user =
-      await getCurrentUser();
-
-
-    const freshRack =
-      createCtrRack(1);
-
-
-    const resetAt =
-      new Date()
-        .toISOString();
-
-
-    const draftData = {
-
-      schemaVersion:
-        2,
-
-      stationCtrRacks: [
-        freshRack
-      ],
-
-      connectedEnds:
-        [],
-
-      savedAt:
-        resetAt
-
-    };
-
-
-    const {
-      error
-    } =
-      await supabaseClient
-        .from(
-          "ctr_drafts"
-        )
-        .upsert(
-          {
-
-            station_id:
-              currentStationId,
-
-            draft_data:
-              draftData,
-
-            status:
-              "INITIAL_SETUP",
-
-            last_saved_by:
-              user.id
-
-          },
-          {
-
-            onConflict:
-              "station_id"
-
-          }
-        );
-
-
-    if (
-      error
-    ) {
-
-      throw error;
-
-    }
-
-
-    stationCtrRacks.splice(
-      0,
-      stationCtrRacks.length,
-      freshRack
-    );
-
-
-    connectedEnds.splice(
-      0,
-      connectedEnds.length
-    );
-
-
-    openedStationRacks.clear();
-
-    openedConnectedEnds.clear();
-
-    openedLocationBoxes.clear();
-
-
-    renderStationCtrRacks();
-
-    renderConnectedEnds();
-
-
-    setDraftStatus(
-      "Draft reset"
-    );
-
-
-    alert(
-      "CTR Draft reset successfully."
-    );
-
-  }
-
-  catch (error) {
-
-    console.error(
-      "Reset error:",
-      error
-    );
-
-
-    alert(
-      error.message ||
-      "Draft could not be reset."
-    );
-
-  }
-
+  if(!confirm("Clear the drawing in this tab? Your saved draft stays unchanged until you select Save Draft."))return;
+  stationCtrRacks.splice(0,stationCtrRacks.length,createCtrRack(1));
+  connectedEnds.length=0;
+  openedStationRacks.clear();
+  openedConnectedEnds.clear();
+  openedLocationBoxes.clear();
+  renderStationCtrRacks();
+  renderConnectedEnds();
+  ctrSavedDrawingKey="";
+  setDraftStatus("Cleared locally · Save Draft to replace the saved drawing");
+  scheduleStationAccessApply();
 }
-
 
 /* =========================================================
    INITIAL DATA ENTRY / ALTERATION EDIT ENTRY
@@ -5926,76 +6746,382 @@ function openInitialDataEntryMode() {
    SUBMIT CTR ALTERATION
 ========================================================= */
 
-let submitAlterationButton = null;
+// The working copy has one controlled submission path.
+let alterationSubmitBusy =
+  false;
 
 
-function ensureSubmitAlterationButton() {
+/* =========================================================
+   SHA-256
+========================================================= */
+
+async function calculateAlterationPdfSha256(
+  blob
+) {
 
   if (
-    !isAlterationMode ||
-    !saveCtrDraftButton
-  ) {
-    return;
-  }
-
-
-  if (
-    document.getElementById(
-      "submitAlterationButton"
-    )
+    !window.crypto ||
+    !window.crypto.subtle
   ) {
 
-    submitAlterationButton =
-      document.getElementById(
-        "submitAlterationButton"
-      );
-
-    return;
+    throw new Error(
+      "This browser does not support PDF verification."
+    );
 
   }
 
 
-  submitAlterationButton =
-    document.createElement(
-      "button"
+  const buffer =
+    await blob.arrayBuffer();
+
+
+  const digest =
+    await window.crypto.subtle.digest(
+      "SHA-256",
+      buffer
     );
 
 
-  submitAlterationButton.id =
-    "submitAlterationButton";
+  return Array
+    .from(
+      new Uint8Array(
+        digest
+      )
+    )
+    .map(
+      byte =>
+        byte
+          .toString(16)
+          .padStart(
+            2,
+            "0"
+          )
+    )
+    .join("");
+
+}
 
 
-  submitAlterationButton.type =
-    "button";
+/* =========================================================
+   FIND ALTERATION WORKFLOW
+========================================================= */
+
+async function getCurrentAlterationWorkflow() {
+
+  const {
+    data,
+    error
+  } =
+    await supabaseClient
+      .from(
+        "ctr_workflows"
+      )
+      .select(`
+        id,
+        station_id,
+        alteration_id,
+        workflow_type,
+        workflow_status,
+        current_step_order,
+        current_document_id,
+        is_closed
+      `)
+      .eq(
+        "alteration_id",
+        currentAlterationId
+      )
+      .eq(
+        "is_closed",
+        false
+      )
+      .maybeSingle();
 
 
-  submitAlterationButton.textContent =
-    "Submit Alteration";
+  if (error) {
+
+    throw error;
+
+  }
 
 
-  submitAlterationButton.className =
-    saveCtrDraftButton.className;
+  return data || null;
+
+}
 
 
-  submitAlterationButton.style.marginLeft =
-    "10px";
+/* =========================================================
+   SAVE CURRENT ALTERATION WITHOUT POPUP
+========================================================= */
 
+async function saveCurrentAlterationBeforeSubmit() {
 
-  saveCtrDraftButton.insertAdjacentElement(
-    "afterend",
-    submitAlterationButton
+  if (
+    selectedTerminal &&
+    terminalEditor
+      ?.classList
+      .contains(
+        "open"
+      )
+  ) {
+
+    saveTerminalData();
+
+  }
+  /* =====================================================
+   GLOBAL CONDUCTOR DUPLICATE CHECK
+===================================================== */
+
+if (
+  !validateCtrConductorAssignments(
+    true
+  )
+) {
+
+  setDraftStatus(
+    "Duplicate conductor assignment must be corrected before continuing."
   );
 
+  return;
 
-  submitAlterationButton.addEventListener(
-    "click",
-    submitCtrAlteration
+}
+
+
+  if (
+    selectedFuse &&
+    fuseEditor
+      ?.classList
+      .contains(
+        "open"
+      )
+  ) {
+
+    saveFuseData();
+
+  }
+
+
+  const savedAt =
+    new Date()
+      .toISOString();
+
+
+  const draftData = {
+      stationId: currentStationId,
+
+    schemaVersion:
+      2,
+
+    stationCtrRacks:
+      cloneCtrData(
+        stationCtrRacks
+      ),
+
+    connectedEnds:
+      cloneCtrData(
+        connectedEnds
+      ),
+
+    savedAt:
+      savedAt
+
+  };
+
+
+  const verification =
+    await saveAlterationDraftSnapshot(
+      draftData,
+      savedAt
+    );
+
+
+  currentAlterationStatus =
+    verification.status ||
+    currentAlterationStatus;
+
+
+  return verification;
+
+}
+
+
+/* =========================================================
+   GENERATE ALTERATION PDF
+========================================================= */
+
+async function generateAlterationApprovalPdf(workflowId) {
+
+  if (
+    !window
+      .CTR_PDF_GENERATOR
+      ?.generateBlob
+  ) {
+
+    throw new Error(
+      "CTR PDF Generator is not available."
+    );
+
+  }
+
+
+  const generated =
+    await window
+      .CTR_PDF_GENERATOR
+      .generateBlob({controlled:true,publishEvent:false,workflowId});
+
+
+  const blob =
+    generated?.blob;
+
+
+  if (
+    !(blob instanceof Blob)
+  ) {
+
+    throw new Error(
+      "Generated CTR PDF is unavailable."
+    );
+
+  }
+
+
+  const sha256 =
+    await calculateAlterationPdfSha256(
+      blob
+    );
+
+
+  return {
+
+    blob,
+
+    sha256,
+
+    fileName:
+      generated?.fileName ||
+      "CTR-Alteration.pdf"
+
+  };
+
+}
+
+
+/* =========================================================
+   UPLOAD + REGISTER GENERATED PDF
+========================================================= */
+
+async function registerAlterationGeneratedPdf(
+  workflow,
+  pdf,
+  forceNewDocument = false
+) {
+
+  /*
+     If PDF was already registered during a previous attempt,
+     do not create another generated document.
+  */
+
+if (
+  workflow.current_document_id &&
+  !forceNewDocument
+) {
+
+  return workflow.current_document_id;
+
+}
+
+
+  const storagePath =
+    `${workflow.id}/generated/alteration-${currentAlterationId}-${Date.now()}.pdf`;
+
+
+  const {
+    error: uploadError
+  } =
+    await supabaseClient
+      .storage
+      .from(
+        "ctr-workflow-documents"
+      )
+      .upload(
+        storagePath,
+        pdf.blob,
+        {
+
+          contentType:
+            "application/pdf",
+
+          cacheControl:
+            "3600",
+
+          upsert:
+            false
+
+        }
+      );
+
+
+  if (uploadError) {
+
+    throw uploadError;
+
+  }
+
+
+  const {
+    data: registerResult,
+    error: registerError
+  } =
+    await supabaseClient
+      .rpc(
+        "register_ctr_generated_pdf",
+        {
+
+          p_workflow_id:
+            workflow.id,
+
+          p_storage_path:
+            storagePath,
+
+          p_document_sha256:
+            pdf.sha256
+
+        }
+      );
+
+
+  if (registerError) {
+
+    throw registerError;
+
+  }
+
+
+  if (registerResult === false || registerResult?.success === false) throw new Error("PDF registration failed.");
+  return (
+    registerResult
+      ?.document_id ||
+    null
   );
 
 }
 
 
-async function submitCtrAlteration() {
+/* =========================================================
+   SUBMIT ALTERATION
+========================================================= */
+
+async function submitCurrentAlterationForApproval() {
+  if(window.CTR_PENDING_REVIEW?.()){alert("Complete the imported drawing review first.");return}
+
+  if (draftSaving || !isAlterationMode || (!canEditCurrentStationDraft() && !canResumeAlteration())) return;
+  if (
+    alterationSubmitBusy
+  ) {
+
+    return;
+
+  }
+
 
   if (
     !isAlterationMode ||
@@ -6003,7 +7129,7 @@ async function submitCtrAlteration() {
   ) {
 
     alert(
-      "Alteration context is missing."
+      "CTR Alteration is not open."
     );
 
     return;
@@ -6011,27 +7137,46 @@ async function submitCtrAlteration() {
   }
 
 
+  const allowedStatuses = [
+    "DRAFT",
+    "RETURNED_FOR_CORRECTION",
+    "SUBMITTED"
+  ];
+
+
   if (
-    ![
-      "DRAFT",
-      "RETURNED_FOR_CORRECTION"
-    ].includes(
-      currentAlterationStatus
+    !allowedStatuses.includes(
+      String(
+        currentAlterationStatus ||
+        ""
+      ).toUpperCase()
     )
   ) {
 
     alert(
-      "This alteration is no longer available for submission."
+      "This alteration cannot be submitted in its current state."
     );
 
     return;
 
   }
 
+  if (
+  !validateCtrConductorAssignments()
+) {
+
+  setDraftStatus(
+    "Duplicate conductor assignment must be corrected before submission."
+  );
+
+  return;
+
+}
+
 
   if (
-    !confirm(
-      "Submit this CTR alteration for officer review? After submission it will become read-only."
+    !window.confirm(
+      "Submit this CTR Alteration for officer approval?"
     )
   ) {
 
@@ -6040,164 +7185,301 @@ async function submitCtrAlteration() {
   }
 
 
-  submitAlterationButton.disabled =
+  const button =
+    document.getElementById(
+      "submitAlterationForApproval"
+    );
+
+
+  alterationSubmitBusy =
     true;
 
 
-  submitAlterationButton.textContent =
-    "Submitting...";
+  if (button) {
+
+    button.disabled =
+      true;
+
+    button.textContent =
+      "Submitting...";
+
+  }
 
 
   try {
 
-    /* Commit any currently open editor first */
-
-    if (
-      selectedTerminal &&
-      terminalEditor
-        ?.classList
-        .contains(
-          "open"
-        )
-    ) {
-
-      saveTerminalData();
-
-    }
-
-
-    if (
-      typeof selectedFuse !==
-        "undefined" &&
-      selectedFuse &&
-      fuseEditor
-        ?.classList
-        .contains(
-          "open"
-        )
-    ) {
-
-      saveFuseData();
-
-    }
-
-
-    /* Save latest snapshot before submission */
-
-    const savedAt =
-      new Date()
-        .toISOString();
-
-
-    const draftData = {
-
-      schemaVersion:
-        2,
-
-      stationCtrRacks:
-        cloneCtrData(
-          stationCtrRacks
-        ),
-
-      connectedEnds:
-        cloneCtrData(
-          connectedEnds
-        ),
-
-      savedAt:
-        savedAt
-
-    };
-
-
-    await saveAlterationDraftSnapshot(
-      draftData,
-      savedAt
-    );
-
-
-    /* Submit workflow */
-
-    const {
-      data,
-      error
-    } =
-      await supabaseClient
-        .rpc(
-          "submit_ctr_alteration",
-          {
-
-            p_alteration_id:
-              currentAlterationId
-
-          }
-        );
-
-
-    if (
-      error
-    ) {
-
-      throw error;
-
-    }
-
-
-    currentAlterationStatus =
-      data ||
-      "SUBMITTED";
-
-
-    alterationContextLoaded =
-      true;
-
-
-    applyStationBuilderAccessMode();
-
-
-    submitAlterationButton.disabled =
-      true;
-
-
-    submitAlterationButton.textContent =
-      "Submitted";
-
-
     setDraftStatus(
-      "Alteration submitted for officer review."
+      "Preparing alteration for approval..."
     );
 
 
-    alert(
-      "CTR Alteration submitted successfully."
-    );
+    const isCorrectionResubmission = currentAlterationStatus === "RETURNED_FOR_CORRECTION";
+    const resume = currentAlterationStatus === "SUBMITTED";
+    let workflow = await getCurrentAlterationWorkflow();
+    const oldDocument = workflow?.current_document_id || null;
+    let pdf = null;
+
+    if (!resume) {
+      if (workflow && !isCorrectionResubmission)
+        throw new Error("An active workflow already exists. Reload the alteration.");
+      const saved = await saveCurrentAlterationBeforeSubmit();
+      if (!saved) throw new Error("Save the corrected drawing before submitting.");
+      if(window.CTRSHEETS)window.CTRSHEETS.printPages({stationCtrRacks,connectedEnds});
+    }
+    const snapshotBeforePdf = stationDrawingKey();
+    workflow = await getAlterationWorkflowForSubmission();
+    if (!workflow || workflow.station_id !== currentStationId ||
+        workflow.alteration_id !== currentAlterationId || workflow.is_closed ||
+        workflow.workflow_status !== "PREPARATION" || Number(workflow.current_step_order) !== 1) {
+      throw new Error("This alteration is no longer in preparation. Check Pending Approvals.");
+    }
+    const workflowId = workflow.id;
+    if (resume && workflow.current_document_id) {
+      // A failed correction can leave a previous signed PDF attached.
+      // Refuse to forward an unconfirmed PDF when resuming.
+      const {data: ws, error: wsError} = await supabaseClient.rpc("get_ctr_signing_workspace", {p_workflow_id: workflow.id});
+      if (wsError || ws?.current_document?.document_id !== workflow.current_document_id ||
+          ws?.current_document?.document_type !== "GENERATED" ||
+          ws?.current_step?.step_type !== "PREPARER" || ws?.is_current_holder !== true) {
+        throw new Error("The current PDF could not be verified. Review it in Pending Approvals before continuing.");
+      }
+    }
+    if (!workflow.current_document_id || isCorrectionResubmission) {
+      setDraftStatus("Generating the approval PDF...");
+      pdf = await generateAlterationApprovalPdf(workflowId);
+      if (snapshotBeforePdf !== stationDrawingKey()) throw new Error("Drawing changed. Reload the saved drawing before retrying.");
+      setDraftStatus("Registering the approval PDF...");
+      const registeredId = await registerAlterationGeneratedPdf(workflow, pdf, isCorrectionResubmission);
+      workflow = await getCurrentAlterationWorkflow();
+      if (!workflow || workflow.id !== workflowId || !workflow.current_document_id ||
+          (registeredId && registeredId !== workflow.current_document_id) ||
+          (isCorrectionResubmission && oldDocument && oldDocument === workflow.current_document_id)) {
+        throw new Error("The new PDF could not be confirmed. Check the workflow before sending.");
+      }
+    }
+    if (workflow.workflow_status !== "PREPARATION" || Number(workflow.current_step_order) !== 1)
+      throw new Error("The latest workflow stage has changed.");
+setDraftStatus(
+  isCorrectionResubmission
+    ? "Forwarding corrected CTR to Review Officer..."
+    : "Forwarding CTR to Review Officer..."
+);
+
+
+const {
+  data: forwardResult,
+  error: forwardError
+} =
+  await supabaseClient.rpc(
+    "forward_alteration_for_review",
+    {
+      p_workflow_id:
+        workflow.id
+    }
+  );
+
+
+if (forwardError) {
+
+  throw forwardError;
+
+}
+
+
+if (
+  !forwardResult ||
+  forwardResult.success !== true
+) {
+
+  throw new Error(
+    "CTR Alteration could not be forwarded to the Review Officer."
+  );
+
+}
+
+
+/*
+   Backend now changes:
+   PREPARER        → COMPLETED
+   Review Officer  → CURRENT
+   Workflow        → IN_PROGRESS
+   Alteration      → UNDER_REVIEW
+
+   No creator DSC.
+*/
+
+currentAlterationStatus =
+  "UNDER_REVIEW";
+
+
+alterationContextLoaded =
+  true;
+
+
+scheduleStationAccessApply();
+
+
+setDraftStatus(
+  isCorrectionResubmission
+    ? "Corrected CTR submitted to Review Officer."
+    : "CTR Alteration submitted to Review Officer."
+);
+
+
+alert(
+  isCorrectionResubmission
+    ? "Corrected CTR resubmitted successfully. It has been forwarded to the Review Officer."
+    : "CTR Alteration submitted successfully. It has been forwarded to the Review Officer."
+);
+
+
+    window.location.href =
+      "alterations.html";
 
   }
 
   catch (error) {
 
     console.error(
-      "Alteration submit error:",
+      "Alteration approval submission error:",
       error
     );
 
 
-    submitAlterationButton.disabled =
-      false;
-
-
-    submitAlterationButton.textContent =
-      "Submit Alteration";
+    setDraftStatus(
+      "Alteration submission failed"
+    );
 
 
     alert(
-      error.message ||
+      error?.message ||
       "CTR Alteration could not be submitted."
     );
 
   }
 
+  finally {
+
+    alterationSubmitBusy = false;
+    scheduleStationAccessApply();
+
+
+    if (button) {
+
+      button.disabled =
+        false;
+
+      button.textContent =
+        "Submit for Approval";
+
+    }
+
+  }
+
 }
+
+
+/* =========================================================
+   CREATE ALTERATION SUBMIT BUTTON
+========================================================= */
+
+function createAlterationSubmitButton() {
+
+  if (
+    !isAlterationMode
+  ) {
+
+    return;
+
+  }
+
+
+  if (
+    document.getElementById(
+      "submitAlterationForApproval"
+    )
+  ) {
+
+    return;
+
+  }
+
+
+  const status =
+    String(
+      currentAlterationStatus ||
+      ""
+    )
+      .trim()
+      .toUpperCase();
+
+
+  if (
+    ![
+      "DRAFT",
+      "RETURNED_FOR_CORRECTION",
+      "SUBMITTED"
+    ].includes(
+      status
+    )
+  ) {
+
+    return;
+
+  }
+
+
+  const actions =
+    document.querySelector(
+      ".ctr-save-actions"
+    );
+
+
+  if (!actions) {
+
+    return;
+
+  }
+
+
+  const button =
+    document.createElement(
+      "button"
+    );
+
+
+  button.type =
+    "button";
+
+
+  button.id =
+    "submitAlterationForApproval";
+
+
+  button.className =
+    "primary-action";
+
+
+  button.textContent =
+    status === "SUBMITTED"
+
+      ? "Continue Submission"
+
+      : "Submit for Approval";
+
+
+  button.addEventListener(
+    "click",
+    submitCurrentAlterationForApproval
+  );
+
+
+  actions.appendChild(
+    button
+  );
+
+}
+
 /* =========================================================
    EVENTS
 ========================================================= */
@@ -6261,7 +7543,8 @@ async function initializeStationBuilder() {
 
     await loadCtrDraft();
 
-    ensureSubmitAlterationButton();
+    // Keep editing locked until the complete working copy has been loaded.
+    stationDrawingReady = true;
     /*
        Browser ko ek paint cycle dena useful hai,
        especially large CTR drawings ke liye.
@@ -6295,13 +7578,21 @@ async function initializeStationBuilder() {
     openedLocationBoxes.clear();
 
 
-    renderStationCtrRacks();
+renderStationCtrRacks();
 
-    renderConnectedEnds();
+renderConnectedEnds();
 
 
-    scheduleStationAccessApply();
+scheduleStationAccessApply();
 
+
+/*
+   Alteration mode only:
+   show Submit for Approval after the
+   alteration working copy has loaded.
+*/
+
+createAlterationSubmitButton();
 
     console.log(
       "CTR station loaded:",
@@ -6340,6 +7631,12 @@ async function initializeStationBuilder() {
 
   catch (error) {
 
+    stationDrawingReady = false;
+    stationCtrRacks.length = 0;
+    connectedEnds.length = 0;
+    window.CTR_STATION_PAGE?.failOnce(approvedDrawing
+      ? "The approved drawing could not be verified. Check Approved CTR / PDFs or retry. No draft was substituted."
+      : "The working copy could not be loaded. Check your station access or retry. Saving is disabled.");
     console.error(
       "Station CTR initialization error:",
       error
@@ -6370,281 +7667,30 @@ async function initializeStationBuilder() {
 ========================================================= */
 
 initializeStationBuilder();
+// Alteration submission registers its PDF explicitly. Opening a drawing does not register a PDF.
+
 /* =========================================================
-   ALTERATION APPROVAL PDF REGISTRATION
+   CTR DRAWING DATA API
+   Single source for PDF / Approved View / Workflow
 ========================================================= */
 
-(() => {
+window.CTR_DRAWING_DATA = {
 
-  "use strict";
+  getSnapshot() {
 
+    return structuredClone({
 
-  const STORAGE_BUCKET =
-    "ctr-workflow-documents";
+      stationId:
+        currentStationId,
 
+      stationCtrRacks:
+        stationCtrRacks,
 
-  function getApprovalWorkflowId() {
+      connectedEnds:
+        connectedEnds
 
-    return (
-      new URLSearchParams(
-        window.location.search
-      )
-        .get(
-          "workflow"
-        ) || ""
-    ).trim();
+    });
 
   }
 
-
-  async function calculateGeneratedPdfSha256(
-    blob
-  ) {
-
-    const buffer =
-      await blob.arrayBuffer();
-
-
-    const digest =
-      await window.crypto.subtle.digest(
-        "SHA-256",
-        buffer
-      );
-
-
-    return Array
-      .from(
-        new Uint8Array(
-          digest
-        )
-      )
-      .map(
-        byte =>
-          byte
-            .toString(16)
-            .padStart(
-              2,
-              "0"
-            )
-      )
-      .join("");
-
-  }
-
-
-  function isExistingStorageObjectError(
-    error
-  ) {
-
-    const message =
-      String(
-        error?.message || ""
-      )
-        .toLowerCase();
-
-
-    return (
-      String(
-        error?.statusCode || ""
-      ) === "409"
-      ||
-      message.includes(
-        "already exists"
-      )
-      ||
-      message.includes(
-        "duplicate"
-      )
-    );
-
-  }
-
-
-  async function registerGeneratedApprovalPdf(
-    event
-  ) {
-
-    const workflowId =
-      getApprovalWorkflowId();
-
-
-    /*
-       Only run when CTR was opened from
-       Pending Approvals alteration workflow.
-    */
-
-    if (
-      !workflowId ||
-      !currentAlterationId ||
-      !isAlterationMode
-    ) {
-
-      return;
-
-    }
-
-
-    const blob =
-      event?.detail?.blob;
-
-
-    if (
-      !(blob instanceof Blob)
-    ) {
-
-      return;
-
-    }
-
-
-    try {
-
-      setDraftStatus(
-        "Registering approval PDF..."
-      );
-
-
-      const pdfHash =
-        await calculateGeneratedPdfSha256(
-          blob
-        );
-
-
-      const storagePath =
-        (
-          workflowId +
-          "/generated/" +
-          pdfHash +
-          ".pdf"
-        );
-
-
-      /* ===============================================
-         PRIVATE STORAGE
-      =============================================== */
-
-      const {
-        error: uploadError
-      } =
-        await supabaseClient
-          .storage
-          .from(
-            STORAGE_BUCKET
-          )
-          .upload(
-            storagePath,
-            blob,
-            {
-
-              contentType:
-                "application/pdf",
-
-              cacheControl:
-                "3600",
-
-              upsert:
-                false
-
-            }
-          );
-
-
-      if (
-        uploadError &&
-        !isExistingStorageObjectError(
-          uploadError
-        )
-      ) {
-
-        throw uploadError;
-
-      }
-
-
-      /* ===============================================
-         DATABASE REGISTRATION
-      =============================================== */
-
-      const {
-        data,
-        error
-      } =
-        await supabaseClient.rpc(
-          "register_generated_ctr_pdf",
-          {
-
-            p_workflow_id:
-              workflowId,
-
-            p_storage_path:
-              storagePath,
-
-            p_document_sha256:
-              pdfHash
-
-          }
-        );
-
-
-      if (error) {
-
-        throw error;
-
-      }
-
-
-      console.log(
-        "CTR approval PDF registered:",
-        data
-      );
-
-
-      setDraftStatus(
-        "Approval PDF registered"
-      );
-
-
-      alert(
-        "CTR PDF generated and registered successfully."
-      );
-
-
-      window.location.href =
-        (
-          "workflow-sign.html?workflow=" +
-          encodeURIComponent(
-            workflowId
-          )
-        );
-
-    }
-
-    catch (error) {
-
-      console.error(
-        "CTR approval PDF registration error:",
-        error
-      );
-
-
-      setDraftStatus(
-        "Approval PDF registration failed"
-      );
-
-
-      alert(
-        error?.message ||
-        "CTR PDF could not be registered for approval."
-      );
-
-    }
-
-  }
-
-
-  window.addEventListener(
-    "ctr-pdf-generated",
-    registerGeneratedApprovalPdf
-  );
-
-})();
+};

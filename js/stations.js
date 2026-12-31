@@ -5,7 +5,7 @@
 
    ROLE RULES:
    ---------------------------------------------------------
-   View / Open Station CTR:
+   View / Open drawing:
    - Authorized users according to database access
 
    Add / Edit / Deactivate Station:
@@ -183,6 +183,27 @@ const divisionZone =
 ========================================================= */
 
 let stations = [];
+let stationListConfirmed=false;
+function updateBeldShortcut(){
+ const btn=document.getElementById('beldShortcut')||document.createElement('button');
+ btn.id='beldShortcut';btn.type='button';btn.hidden=true;
+ if(!btn.isConnected)showAddStationButton?.before(btn);
+ if(!stationListConfirmed||!selectedDivision||!window.ctrAccess?.ready||
+   !(/jabalpur/i.test(selectedDivision.division_name)||String(selectedDivision.division_code||'').toUpperCase()==='JBP'))return;
+ const match=stations.find(s=>String(s.station_code||'').trim().toUpperCase()==='BELD');
+ if(match){
+  btn.textContent='Open BELD drawing';btn.hidden=false;
+  btn.onclick=()=>{window.location.href='station.html?id='+encodeURIComponent(match.id)};
+ }else if(canManageStations()){
+  btn.textContent='+ Add Belkheda (BELD)';btn.hidden=false;
+  btn.onclick=()=>{
+   if(!canManageStations()||!stationListConfirmed)return;
+   resetStationForm();openStationForm();
+   stationNameInput.value='Belkheda';stationCodeInput.value='BELD';
+   stationSectionInput.focus();addStationPanel.scrollIntoView({block:'nearest'})
+  }
+ }
+}
 
 
 let selectedDivision = null;
@@ -816,6 +837,8 @@ function closeStationForm() {
 ========================================================= */
 
 async function loadStations() {
+  stationListConfirmed=false;
+  updateBeldShortcut();
 
   if (
     !selectedDivisionId
@@ -882,8 +905,8 @@ async function loadStations() {
       authenticated user may actually receive.
     */
 
-    stations =
-      data || [];
+    stations = data || [];
+    stationListConfirmed=true;
 
 
     renderStations();
@@ -1025,8 +1048,10 @@ async function saveStation() {
     );
 
 
-  saveNewStationButton.disabled =
-    true;
+  if(stations.some(s=>s.id!==editingStationId&&String(s.station_code||'').trim().toUpperCase()===stationCode)){
+    alert("This station code is already listed. Open its existing drawing.");return;
+  }
+  saveNewStationButton.disabled = true;
 
 
   saveNewStationButton.textContent =
@@ -1145,9 +1170,11 @@ async function saveStation() {
 
 
     closeStationForm();
-
-
     await loadStations();
+    if(!isEditing && stationCode==="BELD" && stationListConfirmed){
+      const target=stations.find(s=>String(s.station_code).toUpperCase()==="BELD");
+      if(target) window.location.href="station.html?id="+encodeURIComponent(target.id);
+    }
 
   }
 
@@ -1432,6 +1459,7 @@ async function removeStation(
 ========================================================= */
 
 function renderStations() {
+  updateBeldShortcut();
 
   if (
     !stationList ||
@@ -1694,7 +1722,7 @@ function renderStations() {
               station.id
             )}"
           >
-            Open Station CTR
+            Open drawing
           </a>
 
 

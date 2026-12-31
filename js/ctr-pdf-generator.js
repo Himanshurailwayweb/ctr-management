@@ -11,7 +11,7 @@
    - All Location Box drawings included.
    - Uses the SAME live SVG drawing already visible.
    - Does not duplicate drawing logic.
-   - A3 Landscape engineering pages.
+   - A3 landscape sheets in rack and location order.
    - Draft / Version / Date metadata.
    - Exposes generated PDF Blob for later workflow upload.
 
@@ -289,6 +289,8 @@
 
 
   function getDocumentVersion() {
+  // A proposed alteration has no new approved version number yet.
+  if (typeof isAlterationMode !== "undefined" && isAlterationMode) return "Alteration";
 
   const rawVersion =
     getSummaryValue(
@@ -322,17 +324,982 @@
 
 
   function getCtrStatus() {
+  if (typeof isAlterationMode !== "undefined" && isAlterationMode)
+    return currentAlterationStatus || "DRAFT";
 
-    return (
-      getSummaryValue(
-        "CTR Status"
+  return (
+    getSummaryValue(
+      "CTR Status"
+    ) ||
+    "DRAFT"
+  );
+
+}
+
+
+/* =====================================================
+   APPROVAL / DSC SIGNATURE SHEET
+===================================================== */
+
+const APPROVAL_SIGNATURE_ROWS = 6;
+
+
+/* -----------------------------------------------------
+   HERO DETAIL
+----------------------------------------------------- */
+
+function getHeroDetail(
+  label
+) {
+
+  const text =
+    cleanText(
+      document
+        .querySelector(
+          ".station-hero p"
+        )
+        ?.textContent
+    );
+
+
+  if (!text) {
+    return "";
+  }
+
+
+  const prefix =
+    `${label}:`
+      .toLowerCase();
+
+
+  const part =
+    text
+      .split("•")
+      .map(
+        item =>
+          item.trim()
+      )
+      .find(
+        item =>
+          item
+            .toLowerCase()
+            .startsWith(
+              prefix
+            )
+      );
+
+
+  if (!part) {
+    return "";
+  }
+
+
+  return cleanText(
+    part.substring(
+      part.indexOf(":") + 1
+    )
+  );
+
+}
+
+
+/* -----------------------------------------------------
+   CURRENT USER
+----------------------------------------------------- */
+
+function actualName(value) {
+  const name=cleanText(value);
+  return /^(?:user|user name not recorded|name missing|not recorded|unknown|—|-)$/i.test(name)?'':name;
+}
+
+/* -----------------------------------------------------
+   WORKFLOW ID
+----------------------------------------------------- */
+
+function getWorkflowIdForPdf() {
+
+  return (
+    new URLSearchParams(
+      window.location.search
+    )
+      .get(
+        "workflow"
       ) ||
-      "DRAFT"
+    ""
+  )
+    .trim();
+
+}
+
+
+/* -----------------------------------------------------
+   SUPABASE CLIENT
+----------------------------------------------------- */
+
+function getPdfSupabaseClient() {
+
+  try {
+
+    if (
+      typeof supabaseClient !==
+        "undefined" &&
+      supabaseClient &&
+      typeof supabaseClient.rpc ===
+        "function"
+    ) {
+
+      return supabaseClient;
+
+    }
+
+  }
+
+  catch (_) {
+
+    // Ignore global lookup error.
+
+  }
+
+
+  return (
+    window.supabaseClient ||
+    null
+  );
+
+}
+
+
+/* -----------------------------------------------------
+   APPROVAL SHEET METADATA
+----------------------------------------------------- */
+
+async function getApprovalSheetMeta(overrideId) {
+
+  const workflowId = overrideId || getWorkflowIdForPdf();
+
+
+  let workspace =
+    null;
+
+
+  /*
+    When generated for an active approval workflow,
+    use the frozen workflow metadata.
+  */
+
+  if (workflowId) {
+
+    try {
+
+      const client =
+        getPdfSupabaseClient();
+
+
+      if (client) {
+
+        const {
+          data,
+          error
+        } =
+          await client.rpc(
+            "get_ctr_signing_workspace",
+            {
+              p_workflow_id:
+                workflowId
+            }
+          );
+
+
+        if (!error && data) {
+
+          workspace =
+            data;
+
+        }
+
+        else if (error) {
+
+          console.warn(
+            "Approval metadata RPC:",
+            error
+          );
+
+        }
+
+      }
+
+    }
+
+    catch (error) {
+
+      console.warn(
+        "Approval sheet workflow metadata:",
+        error
+      );
+
+    }
+
+  }
+
+
+  if(workspace && window.CTR_STATION_PAGE && (
+      (workspace.station_id && workspace.station_id!==currentStationId) ||
+      (workspace.workflow_id && workspace.workflow_id!==workflowId) ||
+      (workspace.alteration_id && (!isAlterationMode || workspace.alteration_id!==currentAlterationId))))
+    throw Error("The workflow does not match the selected drawing.");
+  if(overrideId && (!workspace || (workspace.workflow_id && workspace.workflow_id!==overrideId) ||
+      (workspace.station_id && workspace.station_id!==currentStationId))) throw Error("Could not verify approval metadata for this station.");
+  if(overrideId && (workspace.current_step?.step_type!=="PREPARER" || workspace.is_current_holder!==true ||
+     (window.CTR_STATION_PAGE && isAlterationMode && workspace.alteration_id && workspace.alteration_id!==currentAlterationId)))
+    throw Error("Unable to confirm the current preparer or alteration.");
+  if(Number(workspace?.total_steps)>6) throw Error("The local signer supports up to five officer signatures.");
+  const currentStep =
+    workspace?.current_step ||
+    {};
+
+
+  const totalSteps =
+    Math.min(
+      APPROVAL_SIGNATURE_ROWS,
+      Math.max(
+        1,
+        Number(
+          workspace
+            ?.total_steps
+        ) || 3
+      )
+    );
+
+
+  const recordName =
+    cleanText(
+      workspace
+        ?.record_name,
+      getDocumentVersion()
+    );
+
+
+  const stationName =
+    cleanText(
+      workspace
+        ?.station_name,
+      getStationName()
+    );
+
+
+  const stationCode =
+    cleanText(
+      workspace
+        ?.station_code,
+      getHeroDetail(
+        "Code"
+      )
+    );
+
+
+  const divisionName =
+    cleanText(
+      workspace
+        ?.division_name ||
+      workspace
+        ?.division,
+      getHeroDetail(
+        "Division"
+      )
+    ) || "—";
+
+
+  // Use the preparer frozen in this workflow, never an officer viewing a PDF.
+  const preparer = currentStep.step_type==='PREPARER' ? currentStep :
+    workspace?.route?.find?.(s=>s.step_type==='PREPARER');
+  const profile=window.ctrAccess?.profile;
+  const userId=window.ctrAccess?.user?.id;
+  const ownProfile=!!profile?.id && profile.id===userId && profile.is_active!==false;
+  const mayUseProfile=ownProfile && (!workflowId ||
+    (currentStep.step_type==='PREPARER' && currentStep.assigned_user_id===userId && workspace?.is_current_holder===true));
+  const madeByName=actualName(preparer?.assigned_name) ||
+    (mayUseProfile ? actualName(profile.full_name) : '');
+  const role=cleanText(preparer?.assigned_designation);
+  const madeByDesignation=(/^(?:designation not recorded|not recorded|—|-)$/i.test(role)?'':role) ||
+    (mayUseProfile?cleanText(profile.designation):'');
+  if(overrideId&&!madeByName)
+    throw Error('Preparer name missing. Verify your profile and the assigned preparer before registering the PDF.');
+
+  return {
+
+    stationName,
+
+    stationCode,
+
+    division:
+      divisionName,
+
+    alterationNumber:
+      recordName ||
+      "Initial CTR",
+
+    documentDate:
+      formatDateTime(
+        new Date()
+      ),
+
+    alterationMadeBy:
+      madeByName || "Name pending verification",
+
+    madeByDesignation,
+
+    totalSteps
+
+  };
+
+}
+
+
+/* =====================================================
+   PAGE 1
+   CTR APPROVAL & DIGITAL SIGNATURE SHEET
+
+   IMPORTANT:
+   Engineering drawings do NOT start on this page.
+
+   Java DSC signer will use the DIGITAL SIGNATURE
+   cells on this page only.
+===================================================== */
+
+function drawApprovalSheet(
+  pdf,
+  meta
+) {
+
+  const pageWidth =
+    pdf.internal
+      .pageSize
+      .getWidth();
+
+
+  const pageHeight =
+    pdf.internal
+      .pageSize
+      .getHeight();
+
+
+  const left =
+    12;
+
+
+  const right =
+    pageWidth - 12;
+
+
+  /* ---------------------------------------------------
+     TITLE
+  --------------------------------------------------- */
+
+  pdf.setTextColor(
+    15,
+    38,
+    67
+  );
+
+
+  pdf.setFont(
+    "helvetica",
+    "bold"
+  );
+
+
+  pdf.setFontSize(
+    17
+  );
+
+
+  pdf.text(
+    "CTR APPROVAL & DIGITAL SIGNATURE SHEET",
+    pageWidth / 2,
+    18,
+    {
+      align:
+        "center"
+    }
+  );
+
+
+  pdf.setFont(
+    "helvetica",
+    "normal"
+  );
+
+
+  pdf.setFontSize(
+    8
+  );
+
+
+  pdf.setTextColor(
+    90,
+    105,
+    120
+  );
+
+
+  pdf.text(
+    "West Central Railway - Signalling Engineering",
+    pageWidth / 2,
+    24,
+    {
+      align:
+        "center"
+    }
+  );
+
+
+  /* ---------------------------------------------------
+     DOCUMENT INFORMATION
+  --------------------------------------------------- */
+
+  const infoTop =
+    34;
+
+
+  const infoHeight =
+    38;
+
+
+  pdf.setDrawColor(
+    120,
+    135,
+    150
+  );
+
+
+  pdf.setLineWidth(
+    0.3
+  );
+
+
+  pdf.rect(
+    left,
+    infoTop,
+    right - left,
+    infoHeight
+  );
+
+
+  pdf.line(
+    pageWidth / 2,
+    infoTop,
+    pageWidth / 2,
+    infoTop +
+      infoHeight
+  );
+
+
+  function infoField(
+    label,
+    value,
+    x,
+    y
+  ) {
+
+    pdf.setFont(
+      "helvetica",
+      "bold"
+    );
+
+
+    pdf.setFontSize(
+      7
+    );
+
+
+    pdf.setTextColor(
+      90,
+      105,
+      120
+    );
+
+
+    pdf.text(
+      label.toUpperCase(),
+      x,
+      y
+    );
+
+
+    pdf.setFontSize(
+      10
+    );
+
+
+    pdf.setTextColor(
+      20,
+      45,
+      75
+    );
+
+
+    pdf.text(
+      cleanText(
+        value,
+        "—"
+      ),
+      x,
+      y + 6,
+      {
+        maxWidth:
+          175
+      }
     );
 
   }
 
 
+  const stationDisplay =
+    meta.stationCode
+
+      ? `${meta.stationName} (${meta.stationCode})`
+
+      : meta.stationName;
+
+
+  infoField(
+    "Station Name",
+    stationDisplay,
+    left + 6,
+    infoTop + 8
+  );
+
+
+  infoField(
+    "Division Name",
+    meta.division,
+    pageWidth / 2 + 6,
+    infoTop + 8
+  );
+
+
+  infoField(
+    "CTR / Alteration Number",
+    meta.alterationNumber,
+    left + 6,
+    infoTop + 25
+  );
+
+
+  infoField(
+    "Date",
+    meta.documentDate,
+    pageWidth / 2 + 6,
+    infoTop + 25
+  );
+
+
+  /* ---------------------------------------------------
+     CTR / ALTERATION MADE BY
+  --------------------------------------------------- */
+
+  const madeByTop =
+    76;
+
+
+  pdf.setFillColor(
+    246,
+    248,
+    250
+  );
+
+
+  pdf.rect(
+    left,
+    madeByTop,
+    right - left,
+    17,
+    "FD"
+  );
+
+
+  pdf.setFont(
+    "helvetica",
+    "bold"
+  );
+
+
+  pdf.setFontSize(
+    7
+  );
+
+
+  pdf.setTextColor(
+    90,
+    105,
+    120
+  );
+
+
+  pdf.text(
+    "CTR / ALTERATION MADE BY",
+    left + 6,
+    madeByTop + 6
+  );
+
+
+  const madeBy =
+    [
+      meta.alterationMadeBy,
+      meta.madeByDesignation
+    ]
+      .filter(
+        Boolean
+      )
+      .join(
+        " / "
+      );
+
+
+  pdf.setFontSize(
+    10
+  );
+
+
+  pdf.setTextColor(
+    20,
+    45,
+    75
+  );
+
+
+  pdf.text(
+    madeBy || "—",
+    left + 6,
+    madeByTop + 12,
+    {
+      maxWidth:
+        right -
+        left -
+        12
+    }
+  );
+
+
+  /* ---------------------------------------------------
+     DSC SIGNATURE REGISTER
+  --------------------------------------------------- */
+
+  const tableTop =
+    100;
+
+
+  const rowHeight =
+    28;
+
+
+  const col = {
+
+    serial:
+      left,
+
+    stage:
+      left + 14,
+
+    officer:
+      left + 69,
+
+    date:
+      left + 184,
+
+    signature:
+      left + 239,
+
+    end:
+      right
+
+  };
+
+
+  /* TABLE HEADER */
+
+  pdf.setFillColor(
+    233,
+    239,
+    245
+  );
+
+
+  pdf.setDrawColor(
+    155,
+    165,
+    175
+  );
+
+
+  pdf.rect(
+    left,
+    tableTop - 10,
+    right - left,
+    10,
+    "FD"
+  );
+
+
+  const verticals = [
+
+    col.serial,
+
+    col.stage,
+
+    col.officer,
+
+    col.date,
+
+    col.signature,
+
+    col.end
+
+  ];
+
+
+  for (
+    let index = 1;
+    index <
+      verticals.length - 1;
+    index++
+  ) {
+
+    pdf.line(
+      verticals[index],
+      tableTop - 10,
+      verticals[index],
+      tableTop
+    );
+
+  }
+
+
+  pdf.setFont(
+    "helvetica",
+    "bold"
+  );
+
+
+  pdf.setFontSize(
+    7
+  );
+
+
+  pdf.setTextColor(
+    35,
+    65,
+    95
+  );
+
+
+  pdf.text(
+    "S.NO",
+    col.serial + 3,
+    tableTop - 4
+  );
+
+
+  pdf.text(
+    "WORKFLOW STAGE",
+    col.stage + 3,
+    tableTop - 4
+  );
+
+
+  pdf.text(
+    "OFFICER / DESIGNATION",
+    col.officer + 3,
+    tableTop - 4
+  );
+
+
+  pdf.text(
+    "SIGNED DATE",
+    col.date + 3,
+    tableTop - 4
+  );
+
+
+  pdf.text(
+    "DIGITAL SIGNATURE",
+    col.signature + 3,
+    tableTop - 4
+  );
+
+
+  /* ---------------------------------------------------
+     SIGNATURE ROWS
+  --------------------------------------------------- */
+
+  const totalRows =
+    Math.min(
+      APPROVAL_SIGNATURE_ROWS,
+      Math.max(
+        Number(
+          meta.totalSteps
+        ) || 3,
+        2
+      )
+    );
+
+
+  for (
+    let row = 0;
+    row < totalRows;
+    row++
+  ) {
+
+    const y =
+      tableTop +
+      row *
+        rowHeight;
+
+
+    pdf.setDrawColor(
+      155,
+      165,
+      175
+    );
+
+
+    pdf.rect(
+      left,
+      y,
+      right - left,
+      rowHeight
+    );
+
+
+    for (
+      let index = 1;
+      index <
+        verticals.length - 1;
+      index++
+    ) {
+
+      pdf.line(
+        verticals[index],
+        y,
+        verticals[index],
+        y + rowHeight
+      );
+
+    }
+
+
+ let stage =
+  "Reviewed & Recommended By";
+
+
+if (row === 0) {
+
+  stage =
+    "Prepared / Modified By";
+
+}
+
+else if (
+  row ===
+  totalRows - 1
+) {
+
+  stage =
+    "Final Approval";
+
+}
+
+
+    pdf.setFont(
+      "helvetica",
+      "normal"
+    );
+
+
+    pdf.setFontSize(
+      8
+    );
+
+
+    pdf.setTextColor(
+      35,
+      55,
+      75
+    );
+
+
+    pdf.text(
+      String(
+        row + 1
+      ),
+      col.serial + 5,
+      y + 14
+    );
+
+
+    pdf.text(
+      stage,
+      col.stage + 4,
+      y + 14,
+      {
+        maxWidth:
+          48
+      }
+    );
+
+
+    /*
+      Officer / date / DSC cells remain blank here.
+
+      The local DSC signing engine fills the correct
+      signature row during each workflow signing step.
+
+      No DSC will be placed over an engineering drawing.
+    */
+
+  }
+
+
+  /* ---------------------------------------------------
+     PAGE NOTE
+  --------------------------------------------------- */
+
+  pdf.setFont(
+    "helvetica",
+    "normal"
+  );
+
+
+  pdf.setFontSize(
+    7
+  );
+
+
+  pdf.setTextColor(
+    90,
+    100,
+    110
+  );
+
+
+  pdf.text(
+    "Digital signatures are applied sequentially and previous cryptographic signatures remain preserved.",
+    left,
+    pageHeight - 14
+  );
+
+
+  pdf.text(
+    "Engineering drawings start from Page 2.",
+    right,
+    pageHeight - 14,
+    {
+      align:
+        "right"
+    }
+  );
+
+}
   /* =====================================================
      PDF STATUS
   ===================================================== */
@@ -375,8 +1342,7 @@
       "ctrPdfStatus";
 
 
-    status.textContent =
-      "PDF Ready";
+    status.textContent = "";
 
 
     status.style.display =
@@ -1111,138 +2077,202 @@
 
   async function captureStationPages() {
 
-    const pages =
-      [];
+  const pages = [];
 
 
-    const select =
-      document.getElementById(
-        "stationSvgRackSelect"
-      );
+  /*
+    IMPORTANT:
+    There may be duplicate compatibility IDs elsewhere.
 
+    Always use the ACTIVE Station Drawing Workspace.
+  */
 
-    if (
-      !select ||
-      select.options.length ===
-      0
-    ) {
-
-      return pages;
-
-    }
-
-
-    const originalValue =
-      select.value;
-
-
-    const options =
-      Array.from(
-        select.options
-      )
-        .map(
-          function (
-            option
-          ) {
-
-            return {
-
-              value:
-                option.value,
-
-              label:
-                cleanText(
-                  option.textContent,
-                  "CTR Rack"
-                )
-
-            };
-
-          }
-        );
-
-
-    for (
-      let index = 0;
-      index < options.length;
-      index++
-    ) {
-
-      const option =
-        options[
-          index
-        ];
-
-
-      setPdfStatus(
-        `Preparing Station CTR ${index + 1} of ${options.length}...`
-      );
-
-
-      changeSelect(
-        select,
-        option.value
-      );
-
-
-      await delay(
-        SVG_CAPTURE_DELAY
-      );
-
-
-      window
-        .CTR_STATION_CONNECTIONS
-        ?.redraw?.();
-
-
-      await delay(
-        80
-      );
-
-
-      const svg =
-        await captureHostSvg(
-          "stationSvgHost"
-        );
-
-
-      if (svg) {
-
-        pages.push({
-
-          kind:
-            "STATION",
-
-          title:
-            `Station CTR - ${option.label}`,
-
-          subtitle:
-            option.label,
-
-          svg
-
-        });
-
-      }
-
-    }
-
-
-    changeSelect(
-      select,
-      originalValue
+  const workspace =
+    document.getElementById(
+      "ctrWorkspaceStation"
     );
 
 
-    await delay(
-      100
-    );
+  if (!workspace) {
 
+    console.error(
+      "Active Station Drawing Workspace not found."
+    );
 
     return pages;
 
   }
 
+
+  const select =
+    workspace.querySelector(
+      "#stationSvgRackSelect"
+    );
+
+
+  if (
+    !select ||
+    select.options.length === 0
+  ) {
+
+    console.error(
+      "Station rack selector not found in active Drawing Workspace."
+    );
+
+    return pages;
+
+  }
+
+
+  const originalValue =
+    select.value;
+
+
+  const options =
+    Array.from(
+      select.options
+    )
+      .map(
+        function (
+          option
+        ) {
+
+          return {
+
+            value:
+              option.value,
+
+            label:
+              cleanText(
+                option.textContent,
+                "CTR Rack"
+              )
+
+          };
+
+        }
+      );
+
+
+  for (
+    let index = 0;
+    index < options.length;
+    index++
+  ) {
+
+    const option =
+      options[index];
+
+
+    setPdfStatus(
+      `Preparing ${option.label} drawing ${index + 1} of ${options.length}...`
+    );
+
+
+    changeSelect(
+      select,
+      option.value
+    );
+
+
+    /*
+      Let the real drawing workspace redraw.
+    */
+
+    await delay(
+      SVG_CAPTURE_DELAY
+    );
+
+
+    window
+      .CTR_STATION_CONNECTIONS
+      ?.redraw?.();
+
+
+    await waitFrames(
+      2
+    );
+
+
+    await delay(
+      120
+    );
+
+
+    /*
+      IMPORTANT:
+      Scoped lookup prevents the old/off-screen compatibility
+      stationSvgHost from being captured.
+    */
+
+    const liveSvg =
+      workspace.querySelector(
+        "#stationSvgHost svg"
+      );
+
+
+    if (!liveSvg) {
+
+      console.warn(
+        `Drawing SVG missing for ${option.label}`
+      );
+
+      continue;
+
+    }
+
+
+    const svg =
+      cloneSvgWithStyles(
+        liveSvg
+      );
+
+
+    if (svg) {
+
+      pages.push({
+
+        kind:
+          "STATION",
+
+        title:
+          `Station CTR - ${option.label}`,
+
+        subtitle:
+          option.label,
+
+        svg
+
+      });
+
+    }
+
+  }
+
+
+  /*
+    Restore original rack after PDF capture.
+  */
+
+  changeSelect(
+    select,
+    originalValue
+  );
+
+
+  await delay(
+    100
+  );
+
+
+  window
+    .CTR_STATION_CONNECTIONS
+    ?.redraw?.();
+
+
+  return pages;
+
+}
 
   /* =====================================================
      LOCATION BOX PAGES
@@ -1250,45 +2280,133 @@
 
   async function captureLocationPages() {
 
-    const pages =
-      [];
+  const pages = [];
 
 
-    const endSelect =
-      document.getElementById(
-        "locationSvgEndSelect"
+  /*
+    IMPORTANT:
+    Always use the real Location Drawing Workspace.
+
+    Do not use any old / off-screen compatibility
+    locationSvgHost with duplicate IDs.
+  */
+
+  const workspace =
+    document.getElementById(
+      "ctrWorkspaceLocation"
+    );
+
+
+  if (!workspace) {
+
+    console.warn(
+      "Active Location Drawing Workspace not found."
+    );
+
+    return pages;
+
+  }
+
+
+  const endSelect =
+    workspace.querySelector(
+      "#locationSvgEndSelect"
+    );
+
+
+  const boxSelect =
+    workspace.querySelector(
+      "#locationSvgBoxSelect"
+    );
+
+
+  if (
+    !endSelect ||
+    !boxSelect ||
+    endSelect.options.length === 0
+  ) {
+
+    return pages;
+
+  }
+
+
+  const originalEndValue =
+    endSelect.value;
+
+
+  const originalBoxValue =
+    boxSelect.value;
+
+
+  const ends =
+    Array.from(
+      endSelect.options
+    )
+      .map(
+        function (
+          option
+        ) {
+
+          return {
+
+            value:
+              option.value,
+
+            label:
+              cleanText(
+                option.textContent,
+                "Connected End"
+              )
+
+          };
+
+        }
       );
 
 
-    const boxSelect =
-      document.getElementById(
-        "locationSvgBoxSelect"
-      );
+  /* =====================================================
+     EACH CONNECTED END
+  ===================================================== */
+
+  for (
+    let endIndex = 0;
+    endIndex < ends.length;
+    endIndex++
+  ) {
+
+    const end =
+      ends[endIndex];
 
 
-    if (
-      !endSelect ||
-      !boxSelect ||
-      endSelect.options.length ===
-      0
-    ) {
-
-      return pages;
-
-    }
+    setPdfStatus(
+      `Preparing ${end.label}...`
+    );
 
 
-    const originalEndValue =
-      endSelect.value;
+    changeSelect(
+      endSelect,
+      end.value
+    );
 
 
-    const originalBoxValue =
-      boxSelect.value;
+    /*
+      End change repopulates Location Box selector.
+    */
+
+    await delay(
+      SVG_CAPTURE_DELAY
+    );
 
 
-    const ends =
+    await waitFrames(
+      2
+    );
+
+
+    const locations =
       Array.from(
-        endSelect.options
+        boxSelect.options
       )
         .map(
           function (
@@ -1303,7 +2421,7 @@
               label:
                 cleanText(
                   option.textContent,
-                  "Connected End"
+                  "Location Box"
                 )
 
             };
@@ -1312,21 +2430,30 @@
         );
 
 
+    /* ===================================================
+       EACH LOCATION BOX
+    =================================================== */
+
     for (
-      let endIndex = 0;
-      endIndex < ends.length;
-      endIndex++
+      let locationIndex = 0;
+      locationIndex < locations.length;
+      locationIndex++
     ) {
 
-      const end =
-        ends[
-          endIndex
+      const location =
+        locations[
+          locationIndex
         ];
 
 
+      setPdfStatus(
+        `Preparing ${end.label} / ${location.label}...`
+      );
+
+
       changeSelect(
-        endSelect,
-        end.value
+        boxSelect,
+        location.value
       );
 
 
@@ -1336,154 +2463,150 @@
 
 
       /*
-         Changing End repopulates Location Box selector.
+        Redraw the REAL Location Workspace.
       */
 
-      const locations =
-        Array.from(
-          boxSelect.options
-        )
-          .map(
-            function (
-              option
-            ) {
-
-              return {
-
-                value:
-                  option.value,
-
-                label:
-                  cleanText(
-                    option.textContent,
-                    "Location Box"
-                  )
-
-              };
-
-            }
-          );
+      window
+        .CTR_LOCATION_CONNECTIONS
+        ?.redraw?.();
 
 
-      for (
-        let locationIndex = 0;
-        locationIndex <
-          locations.length;
-        locationIndex++
-      ) {
-
-        const location =
-          locations[
-            locationIndex
-          ];
+      await waitFrames(
+        2
+      );
 
 
-        setPdfStatus(
-          `Preparing ${end.label} / ${location.label}...`
-        );
+      await delay(
+        120
+      );
 
 
-        changeSelect(
-          boxSelect,
-          location.value
-        );
+      /*
+        Scoped lookup is critical.
 
+        This ensures we capture:
 
-        await delay(
-          SVG_CAPTURE_DELAY
-        );
-
-
-        window
-          .CTR_LOCATION_CONNECTIONS
-          ?.redraw?.();
-
-
-        await delay(
-          80
-        );
-
-
-        const svg =
-          await captureHostSvg(
-            "locationSvgHost"
-          );
-
-
-        if (svg) {
-
-          pages.push({
-
-            kind:
-              "LOCATION",
-
-            title:
-              `${end.label} - ${location.label}`,
-
-            subtitle:
-              `${end.label} / ${location.label}`,
-
+        #ctrWorkspaceLocation
+          #locationSvgHost
             svg
 
-          });
+        and NOT an old compatibility SVG.
+      */
 
-        }
+      const liveSvg =
+        workspace.querySelector(
+          "#locationSvgHost svg"
+        );
+
+
+      if (!liveSvg) {
+
+        console.warn(
+          `Location drawing missing: ${end.label} / ${location.label}`
+        );
+
+        continue;
+
+      }
+
+
+      const svg =
+        cloneSvgWithStyles(
+          liveSvg
+        );
+
+
+      if (svg) {
+
+        pages.push({
+
+          kind:
+            "LOCATION",
+
+          title:
+            `${end.label} - ${location.label}`,
+
+          subtitle:
+            `${end.label} / ${location.label}`,
+
+          svg
+
+        });
 
       }
 
     }
 
-
-    changeSelect(
-      endSelect,
-      originalEndValue
-    );
+  }
 
 
-    await delay(
-      100
-    );
+  /* =====================================================
+     RESTORE ORIGINAL END
+  ===================================================== */
+
+  changeSelect(
+    endSelect,
+    originalEndValue
+  );
 
 
-    if (
-      Array.from(
-        boxSelect.options
-      )
-        .some(
-          function (
-            option
-          ) {
+  await delay(
+    120
+  );
 
-            return (
-              String(
-                option.value
-              ) ===
-              String(
-                originalBoxValue
-              )
-            );
 
-          }
-        )
-    ) {
+  /*
+    Restore original Location Box only if it
+    still exists after End selector is restored.
+  */
 
-      changeSelect(
-        boxSelect,
-        originalBoxValue
+  const originalBoxExists =
+    Array.from(
+      boxSelect.options
+    )
+      .some(
+        function (
+          option
+        ) {
+
+          return (
+            String(
+              option.value
+            ) ===
+            String(
+              originalBoxValue
+            )
+          );
+
+        }
       );
 
-    }
 
+  if (
+    originalBoxExists
+  ) {
 
-    await delay(
-      100
+    changeSelect(
+      boxSelect,
+      originalBoxValue
     );
-
-
-    return pages;
 
   }
 
+
+  await delay(
+    100
+  );
+
+
+  window
+    .CTR_LOCATION_CONNECTIONS
+    ?.redraw?.();
+
+
+  return pages;
+
+}
 
   /* =====================================================
      COLLECT ALL DRAWINGS
@@ -1590,7 +2713,7 @@
 
 
     pdf.text(
-      pageInfo.title,
+      pdf.splitTextToSize(pageInfo.title, pageWidth - 105),
       PAGE_MARGIN,
       PAGE_MARGIN + 10
     );
@@ -1652,6 +2775,9 @@
     );
 
 
+    if(pageInfo.ops && window.CTRSHEETS?.vector(pdf,pageInfo,PAGE_MARGIN,PAGE_MARGIN+HEADER_HEIGHT+4,
+       pdf.internal.pageSize.getWidth()-2*PAGE_MARGIN,
+       pdf.internal.pageSize.getHeight()-2*PAGE_MARGIN-HEADER_HEIGHT-FOOTER_HEIGHT-4))return;
     const image =
       await svgToPng(
         pageInfo.svg
@@ -1743,7 +2869,7 @@
       ) / 2;
 
 
-    const y =
+    const y = pageInfo.ops ? drawingTop :
       drawingTop +
       (
         availableHeight -
@@ -1922,244 +3048,351 @@
      GENERATE BLOB
   ===================================================== */
 
-  async function generatePdfBlob() {
+  async function generatePdfBlob(options = {}) {
+  const stationPage = !!window.CTR_STATION_PAGE;
+  if (stationPage && (typeof stationDrawingReady === "undefined" || !stationDrawingReady ||
+      approvedDrawing || (!canEditCurrentStationDraft() && !(canResumeAlteration() && options.publishEvent === false)))) {
+    throw new Error("This drawing is read only. Use the document in Approved CTR / PDFs or Pending Approvals.");
+  }
+  const before = stationPage ? stationDrawingKey() : null;
 
+  if (pdfBusy) {
+
+    throw new Error(
+      "PDF generation is already running."
+    );
+
+  }
+
+
+  pdfBusy =
+    true;
+
+
+  updateButtonState();
+
+
+  setPdfStatus(
+    "Preparing CTR drawings..."
+  );
+
+
+  try {
+
+    const JsPdf =
+      requirePdfLibrary();
+
+
+    /* ===================================================
+       CAPTURE ALL ENGINEERING DRAWINGS
+    =================================================== */
+
+    const sameDesign=stationPage && window.CTRSHEETS;
+    const model = stationPage ? {stationCtrRacks,connectedEnds} : null;
+    if(stationPage && !sameDesign?.printPages)throw Error("Reload the station to load the A3 print layout.");
+    const pages = sameDesign ? sameDesign.printPages(model) : await collectDrawingPages();
+    if(sameDesign){
+      const owners=sameDesign.objects(model);
+      let previous=-1;
+      for(const p of pages){
+        const key=p.keys[0];
+        if(!owners[key]||key<previous||key>previous+1||p.kind!==(owners[key].end?'LOCATION':'STATION'))
+          throw Error("Check the drawing order.");
+        previous=key;
+      }
+      if(!stationCtrRacks.length||previous!==owners.length-1)throw Error("Check the station and location drawings.");
+    }
     if (
-      pdfBusy
+      pages.length ===
+      0
     ) {
 
       throw new Error(
-        "PDF generation is already running."
+        "No CTR drawing is available for PDF generation."
       );
 
     }
 
 
+    /* ===================================================
+       PAGE 1 METADATA
+    =================================================== */
+
+    const approvalMeta =
+      await getApprovalSheetMeta(options.workflowId);
+
+
+    /*
+      Page 1 =
+      Approval / DSC Signature Sheet
+
+      Page 2 onward =
+      Engineering drawings
+    */
+
+    const totalPdfPages =
+      pages.length + 1;
+
+
+    setPdfStatus(
+      `Generating ${totalPdfPages} PDF page(s)...`
+    );
+
+
+    /* ===================================================
+       CREATE PDF
+    =================================================== */
+
+    const pdf =
+      new JsPdf(
+        {
+
+          orientation:
+            PAGE_ORIENTATION,
+
+          unit:
+            "mm",
+
+          format:
+            PAGE_FORMAT,
+
+          compress:
+            true,
+
+          putOnlyUsedFonts:
+            true
+
+        }
+      );
+
+
+    /* ===================================================
+       PAGE 1
+       APPROVAL / DSC SIGNATURE SHEET
+    =================================================== */
+
+    if (sameDesign) pdf.setDisplayMode?.("fullwidth", "continuous");
+    drawApprovalSheet(
+      pdf,
+      approvalMeta
+    );
+
+
+    /*
+      Page 1 intentionally does NOT use drawPageFooter()
+      because that footer belongs to engineering drawings.
+    */
+
+    const approvalPageWidth =
+      pdf.internal
+        .pageSize
+        .getWidth();
+
+
+    const approvalPageHeight =
+      pdf.internal
+        .pageSize
+        .getHeight();
+
+
+    pdf.setFont(
+      "helvetica",
+      "normal"
+    );
+
+
+    pdf.setFontSize(
+      7
+    );
+
+
+    pdf.setTextColor(
+      90,
+      100,
+      110
+    );
+
+
+    pdf.text(
+      `Page 1 of ${totalPdfPages}`,
+      approvalPageWidth - 12,
+      approvalPageHeight - 6,
+      {
+        align:
+          "right"
+      }
+    );
+
+
+    /* ===================================================
+       PAGE 2 ONWARD
+       ENGINEERING DRAWINGS
+    =================================================== */
+
+    for (
+      let index = 0;
+      index < pages.length;
+      index++
+    ) {
+
+      pdf.addPage(PAGE_FORMAT,PAGE_ORIENTATION);
+
+      setPdfStatus(
+        `Rendering drawing ${index + 1} of ${pages.length}...`
+      );
+
+
+      await drawSvgOnPage(
+        pdf,
+        pages[index]
+      );
+
+    }
+
+
+    /* ===================================================
+       DRAWING PAGE FOOTERS
+    =================================================== */
+
+    for (
+      let pageIndex = 2;
+      pageIndex <= totalPdfPages;
+      pageIndex++
+    ) {
+
+      pdf.setPage(
+        pageIndex
+      );
+
+
+      drawPageFooter(
+        pdf,
+        pageIndex,
+        totalPdfPages
+      );
+
+    }
+
+
+    /* ===================================================
+       FINAL PDF BLOB
+    =================================================== */
+
+    const blob =
+      pdf.output(
+        "blob"
+      );
+
+
+    if (options.controlled && blob.size>25*1024*1024) throw Error("PDF exceeds the 25 MB signer limit. Check the drawing before submission.");
+    const fileName =
+      buildFileName();
+
+
+    if (stationPage && before !== stationDrawingKey()) {
+      throw new Error("The drawing changed during PDF generation. Save it and generate again.");
+    }
+    lastGeneratedPdf =
+      blob;
+
+
+    lastGeneratedFileName =
+      fileName;
+
+
+    lastGeneratedPageCount =
+      totalPdfPages;
+
+
+    setPdfStatus(
+      `PDF ready - ${totalPdfPages} page(s)`,
+      "success"
+    );
+
+
+    /* ===================================================
+       WORKFLOW REGISTRATION EVENT
+
+       The exact same generated Blob is used for workflow.
+    =================================================== */
+
+    // Alteration submission handles upload itself. Preview must not also register the blob.
+    if (options.publishEvent !== false && (!stationPage || !isAlterationMode)) window.dispatchEvent(
+      new CustomEvent(
+        "ctr-pdf-generated",
+        {
+
+          detail: {
+
+            blob,
+
+            fileName,
+
+            pageCount:
+              totalPdfPages,
+
+            stationName:
+              getStationName(),
+
+            version:
+              getDocumentVersion(),
+
+            generatedAt:
+              new Date()
+                .toISOString()
+
+          }
+
+        }
+      )
+    );
+
+
+    return {
+
+      blob,
+
+      fileName,
+
+      pageCount:
+        totalPdfPages
+
+    };
+
+  }
+
+
+  catch (error) {
+
+    console.error(
+      "CTR PDF generation error:",
+      error
+    );
+
+
+    setPdfStatus(
+      error?.message ||
+      "PDF generation failed.",
+      "error"
+    );
+
+
+    throw error;
+
+  }
+
+
+  finally {
+
     pdfBusy =
-      true;
+      false;
 
 
     updateButtonState();
 
-
-    setPdfStatus(
-      "Preparing CTR drawings..."
-    );
-
-
-    try {
-
-      const JsPdf =
-        requirePdfLibrary();
-
-
-      const pages =
-        await collectDrawingPages();
-
-
-      if (
-        pages.length ===
-        0
-      ) {
-
-        throw new Error(
-          "No CTR drawing is available for PDF generation."
-        );
-
-      }
-
-
-      setPdfStatus(
-        `Generating ${pages.length} PDF page(s)...`
-      );
-
-
-      const pdf =
-        new JsPdf(
-          {
-
-            orientation:
-              PAGE_ORIENTATION,
-
-            unit:
-              "mm",
-
-            format:
-              PAGE_FORMAT,
-
-            compress:
-              true,
-
-            putOnlyUsedFonts:
-              true
-
-          }
-        );
-
-
-      for (
-        let index = 0;
-        index < pages.length;
-        index++
-      ) {
-
-        if (
-          index > 0
-        ) {
-
-          pdf.addPage(
-            PAGE_FORMAT,
-            PAGE_ORIENTATION
-          );
-
-        }
-
-
-        setPdfStatus(
-          `Rendering PDF page ${index + 1} of ${pages.length}...`
-        );
-
-
-        await drawSvgOnPage(
-          pdf,
-          pages[index]
-        );
-
-      }
-
-
-      /*
-         Add final page numbers only after total count is known.
-      */
-
-      for (
-        let pageIndex = 1;
-        pageIndex <= pages.length;
-        pageIndex++
-      ) {
-
-        pdf.setPage(
-          pageIndex
-        );
-
-
-        drawPageFooter(
-          pdf,
-          pageIndex,
-          pages.length
-        );
-
-      }
-
-
-      const blob =
-        pdf.output(
-          "blob"
-        );
-
-
-      const fileName =
-        buildFileName();
-
-
-      lastGeneratedPdf =
-        blob;
-
-
-      lastGeneratedFileName =
-        fileName;
-
-
-      lastGeneratedPageCount =
-        pages.length;
-
-
-      setPdfStatus(
-        `PDF ready - ${pages.length} page(s)`,
-        "success"
-      );
-
-
-      /*
-         Later workflow/registration system can listen
-         to this event and use the SAME Blob.
-      */
-
-      window.dispatchEvent(
-        new CustomEvent(
-          "ctr-pdf-generated",
-          {
-
-            detail: {
-
-              blob,
-
-              fileName,
-
-              pageCount:
-                pages.length,
-
-              stationName:
-                getStationName(),
-
-              version:
-                getDocumentVersion(),
-
-              generatedAt:
-                new Date()
-                  .toISOString()
-
-            }
-
-          }
-        )
-      );
-
-
-      return {
-
-        blob,
-
-        fileName,
-
-        pageCount:
-          pages.length
-
-      };
-
-    }
-
-    catch (error) {
-
-      console.error(
-        "CTR PDF generation error:",
-        error
-      );
-
-
-      setPdfStatus(
-        error?.message ||
-        "PDF generation failed.",
-        "error"
-      );
-
-
-      throw error;
-
-    }
-
-    finally {
-
-      pdfBusy =
-        false;
-
-
-      updateButtonState();
-
-    }
-
   }
 
+}
 
   /* =====================================================
      DOWNLOAD
@@ -2170,7 +3403,7 @@
     try {
 
       const result =
-        await generatePdfBlob();
+        await generatePdfBlob({publishEvent:false});
 
 
       const objectUrl =
