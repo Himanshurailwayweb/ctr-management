@@ -403,7 +403,7 @@
     ) {
 
       alert(
-        "Pehle Connected End add karo."
+         "Please add a Connected End first."
       );
 
       return;

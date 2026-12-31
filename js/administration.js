@@ -1,358 +1,1878 @@
 /* =========================================================
    CTR MANAGEMENT SYSTEM
-   ADMINISTRATION / USER & ROLE MANAGEMENT
+   ADMINISTRATION
 
-   IMPORTANT SECURITY PRINCIPLE
+   FLOW
    ---------------------------------------------------------
-   Frontend controls are only UI convenience.
+   DIVISION
+      ↓
+   STATION
+      ↓
+   USER ROLE MANAGEMENT
+   APPROVAL CHAIN MANAGEMENT
 
-   Actual authorization remains enforced by:
-   - Supabase Authentication
-   - PostgreSQL Row Level Security
-   - Secure database RPC functions
+   APPROVAL CHAIN
+   ---------------------------------------------------------
+   Review Officer 1
+   Review Officer 2
+   Review Officer 3
+   ...
+   Final Approval
 
-   SYSTEM_ADMIN is the only role allowed to use this page.
+   Final Approval always remains the last stage.
 ========================================================= */
 
 
-/* =========================================================
-   DOM REFERENCES
-========================================================= */
+(() => {
 
-const roleUser =
-  document.getElementById(
-    "roleUser"
-  );
-
-const roleCode =
-  document.getElementById(
-    "roleCode"
-  );
-
-const roleScopeType =
-  document.getElementById(
-    "roleScopeType"
-  );
-
-const roleDivisionField =
-  document.getElementById(
-    "roleDivisionField"
-  );
-
-const roleDivision =
-  document.getElementById(
-    "roleDivision"
-  );
-
-const roleStationField =
-  document.getElementById(
-    "roleStationField"
-  );
-
-const roleStation =
-  document.getElementById(
-    "roleStation"
-  );
-
-const roleMessage =
-  document.getElementById(
-    "roleMessage"
-  );
-
-const clearRoleFormButton =
-  document.getElementById(
-    "clearRoleForm"
-  );
-
-const assignRoleButton =
-  document.getElementById(
-    "assignRole"
-  );
-
-const userSearch =
-  document.getElementById(
-    "userSearch"
-  );
-
-const userCount =
-  document.getElementById(
-    "userCount"
-  );
-
-const userList =
-  document.getElementById(
-    "userList"
-  );
-
-const usersEmptyState =
-  document.getElementById(
-    "usersEmptyState"
-  );
+  "use strict";
 
 
-/* =========================================================
-   STATE
-========================================================= */
+  /* =======================================================
+     STATE
+  ======================================================= */
 
-let administrationProfiles = [];
+  const adminState = {
 
-let administrationDivisions = [];
+    divisions: [],
 
-let administrationStations = [];
+    stations: [],
 
-let administrationRoles = [];
+    profiles: [],
 
-let administrationStarted = false;
+    roles: [],
 
+    approvalRoutes: [],
 
-/* =========================================================
-   ROLE DEFINITIONS
-========================================================= */
+    approvalSteps: [],
 
-const ROLE_LABELS = {
+    currentLevel:
+      "DIVISIONS",
 
-  SYSTEM_ADMIN:
-    "System Admin",
+    selectedDivision:
+      null,
 
-  STATION_USER:
-    "Station User",
+    selectedStation:
+      null,
 
-  EMPLOYEE:
-    "Employee",
+    selectedRoute:
+      null,
 
-  REVIEW_OFFICER:
-    "Review Officer",
+    currentUser:
+  null,
 
-  APPROVING_OFFICER:
-    "Approving Officer",
+accessRoles: [],
 
-  FINAL_SIGNATORY:
-    "Final Signatory",
-
-  CORRECTION_AUTHORITY:
-    "Correction Authority",
-
-  VIEWER:
-    "Viewer"
-
-};
+isSystemAdmin:
+  false
+  };
 
 
-const GLOBAL_ONLY_ROLES = [
-  "SYSTEM_ADMIN"
-];
+  /* =======================================================
+     DOM HELPER
+  ======================================================= */
 
+  const $ = function (id) {
 
-const STATION_ONLY_ROLES = [
-  "STATION_USER",
-  "EMPLOYEE"
-];
-
-
-const DIVISION_OR_STATION_ROLES = [
-  "REVIEW_OFFICER",
-  "APPROVING_OFFICER",
-  "FINAL_SIGNATORY",
-  "CORRECTION_AUTHORITY",
-  "VIEWER"
-];
-
-
-/* =========================================================
-   SAFE HTML
-========================================================= */
-
-function escapeHtml(
-  value
-) {
-
-  return String(
-    value ?? ""
-  )
-    .replaceAll(
-      "&",
-      "&amp;"
-    )
-    .replaceAll(
-      "<",
-      "&lt;"
-    )
-    .replaceAll(
-      ">",
-      "&gt;"
-    )
-    .replaceAll(
-      '"',
-      "&quot;"
-    )
-    .replaceAll(
-      "'",
-      "&#039;"
+    return document.getElementById(
+      id
     );
 
-}
+  };
 
 
-/* =========================================================
-   MESSAGE
-========================================================= */
+  const adminPageStatus =
+    $("adminPageStatus");
 
-function showRoleMessage(
-  message,
-  type = ""
-) {
+  const adminPageTitle =
+    $("adminPageTitle");
 
-  if (!roleMessage) {
-    return;
+  const adminPageDescription =
+    $("adminPageDescription");
+
+  const adminNavigation =
+    $("adminNavigation");
+
+  const adminBackButton =
+    $("adminBackButton");
+
+  const adminCurrentSelection =
+    $("adminCurrentSelection");
+
+  const adminSearchToolbar =
+    $("adminSearchToolbar");
+
+  const adminSearch =
+    $("adminSearch");
+
+  const adminSearchLabel =
+    $("adminSearchLabel");
+
+  const adminCountLabel =
+    $("adminCountLabel");
+
+  const adminRecordCount =
+    $("adminRecordCount");
+
+
+  const adminDivisionSection =
+    $("adminDivisionSection");
+
+  const adminDivisionList =
+    $("adminDivisionList");
+
+  const adminDivisionEmpty =
+    $("adminDivisionEmpty");
+
+
+  const adminStationSection =
+    $("adminStationSection");
+
+  const adminDivisionHeading =
+    $("adminDivisionHeading");
+
+  const adminStationList =
+    $("adminStationList");
+
+  const adminStationEmpty =
+    $("adminStationEmpty");
+
+
+  const adminUsersSection =
+    $("adminUsersSection");
+
+  const adminStationName =
+    $("adminStationName");
+
+  const adminStationMeta =
+    $("adminStationMeta");
+
+  const adminAssignedUserCount =
+    $("adminAssignedUserCount");
+
+  const adminStationCode =
+    $("adminStationCode");
+
+  const adminStationDivision =
+    $("adminStationDivision");
+
+  const adminActiveUsers =
+    $("adminActiveUsers");
+
+  const adminActiveRoles =
+    $("adminActiveRoles");
+
+
+  /* ROLE ASSIGNMENT */
+
+  const adminAssignUser =
+    $("adminAssignUser");
+
+  const adminAssignRole =
+    $("adminAssignRole");
+
+  const adminAssignScope =
+    $("adminAssignScope");
+
+  const adminAssignRoleButton =
+    $("adminAssignRoleButton");
+
+  const adminAssignmentMessage =
+    $("adminAssignmentMessage");
+
+
+  /* APPROVAL ROUTE */
+
+  const adminApprovalRouteInfo =
+    $("adminApprovalRouteInfo");
+
+  const adminApprovalSteps =
+    $("adminApprovalSteps");
+
+  const adminRouteMessage =
+    $("adminRouteMessage");
+
+
+  /* ADD REVIEW OFFICER */
+
+  const adminAddReviewBox =
+  $("adminAddReviewBox");
+
+  const adminAddReviewOfficerUser =
+    $("adminAddReviewOfficerUser");
+
+  const adminAddReviewOfficerButton =
+    $("adminAddReviewOfficerButton");
+
+  const adminAddReviewMessage =
+    $("adminAddReviewMessage");
+
+
+  /* ASSIGNED USERS */
+
+  const adminUserList =
+    $("adminUserList");
+
+  const adminUserEmpty =
+    $("adminUserEmpty");
+
+
+  /* =======================================================
+     SAFE HTML
+  ======================================================= */
+
+  function escapeHtml(value) {
+
+    return String(
+      value ?? ""
+    )
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+
   }
 
 
-  roleMessage.textContent =
-    message || "";
+  /* =======================================================
+     MESSAGE
+  ======================================================= */
+
+  function showMessage(
+    element,
+    text,
+    success = false
+  ) {
+
+    if (!element) {
+
+      return;
+
+    }
 
 
-  roleMessage.style.fontSize =
-    "13px";
+    element.textContent =
+      text || "";
 
-  roleMessage.style.fontWeight =
-    "600";
+
+    element.style.color =
+      success
+        ? "#15803d"
+        : "#b42318";
+
+  }
+
+
+  /* =======================================================
+     ADMIN STATUS
+  ======================================================= */
+
+  function setAdminStatus(
+    text,
+    error = false
+  ) {
+
+    if (!adminPageStatus) {
+
+      return;
+
+    }
+
+
+    adminPageStatus.textContent =
+      text;
+
+
+    adminPageStatus.style.color =
+      error
+        ? "#ffd0d0"
+        : "";
+
+  }
+
+
+  /* =======================================================
+     SUPABASE
+  ======================================================= */
+
+  async function waitForSupabaseClient() {
+
+    for (
+      let i = 0;
+      i < 120;
+      i++
+    ) {
+
+      if (
+        typeof supabaseClient !==
+          "undefined" &&
+        supabaseClient
+      ) {
+
+        return supabaseClient;
+
+      }
+
+
+      await new Promise(
+        function (resolve) {
+
+          setTimeout(
+            resolve,
+            50
+          );
+
+        }
+      );
+
+    }
+
+
+    return null;
+
+  }
+
+
+  /* =======================================================
+     ROLE LABEL
+  ======================================================= */
+
+  function getRoleLabel(
+    roleCode
+  ) {
+
+    const labels = {
+
+      SYSTEM_ADMIN:
+        "System Administrator",
+
+      STATION_USER:
+        "Station User",
+
+      EMPLOYEE:
+        "Employee",
+
+      REVIEW_OFFICER:
+        "Review Officer",
+
+      APPROVING_OFFICER:
+        "Approving Officer",
+
+      FINAL_SIGNATORY:
+        "Final Signatory",
+
+      CORRECTION_AUTHORITY:
+        "Correction Authority",
+
+      VIEWER:
+        "Viewer"
+
+    };
+
+
+    return (
+      labels[roleCode] ||
+      roleCode ||
+      "Role"
+    );
+
+  }
+
+
+  /* =======================================================
+   ADMINISTRATION ACCESS / PERMISSIONS
+======================================================= */
+
+const ADMINISTRATION_OFFICER_ROLES = [
+
+  "REVIEW_OFFICER",
+
+  "APPROVING_OFFICER",
+
+  "FINAL_SIGNATORY",
+
+  "CORRECTION_AUTHORITY"
+
+];
+
+
+const ROUTE_MANAGER_ROLES = [
+
+  "APPROVING_OFFICER",
+
+  "FINAL_SIGNATORY"
+
+];
+
+
+const OFFICER_ASSIGNABLE_ROLES = [
+
+  "STATION_USER",
+
+  "EMPLOYEE",
+
+  "VIEWER"
+
+];
+
+
+function roleCoversStation(
+  role,
+  station
+) {
+
+  if (
+    !role ||
+    !station ||
+    role.is_active !==
+      true
+  ) {
+
+    return false;
+
+  }
 
 
   if (
-    type ===
-    "success"
+    role.station_id
   ) {
-
-    roleMessage.style.color =
-      "#15803d";
-
-  }
-
-  else if (
-    type ===
-    "error"
-  ) {
-
-    roleMessage.style.color =
-      "#b42318";
-
-  }
-
-  else {
-
-    roleMessage.style.color =
-      "#52697f";
-
-  }
-
-}
-
-
-/* =========================================================
-   PROFILE DISPLAY NAME
-========================================================= */
-
-function getProfileDisplayName(
-  profile
-) {
-
-  const fullName =
-    String(
-      profile?.full_name ||
-      ""
-    )
-      .trim();
-
-
-  if (fullName) {
-    return fullName;
-  }
-
-
-  const employeeNumber =
-    String(
-      profile?.employee_number ||
-      ""
-    )
-      .trim();
-
-
-  if (employeeNumber) {
 
     return (
-      "Employee " +
-      employeeNumber
+      role.station_id ===
+      station.id
     );
 
   }
 
 
-  const designation =
-    String(
-      profile?.designation ||
-      ""
-    )
-      .trim();
+  if (
+    role.division_id
+  ) {
 
+    return (
+      role.division_id ===
+      station.division_id
+    );
 
-  if (designation) {
-    return designation;
   }
 
 
-  const shortId =
-    String(
-      profile?.id ||
-      ""
-    )
-      .slice(
-        0,
-        8
-      );
-
-
-  return shortId
-    ? `User ${shortId}`
-    : "Railway User";
+  return false;
 
 }
 
 
-/* =========================================================
-   ROLE LABEL
-========================================================= */
-
-function getRoleLabel(
-  roleCodeValue
+function currentUserHasScopedRole(
+  roleCodes,
+  station
 ) {
 
-  return (
-    ROLE_LABELS[
-      roleCodeValue
-    ] ||
-    roleCodeValue ||
-    "-"
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  return adminState
+    .accessRoles
+    .some(
+      function (role) {
+
+        return (
+          roleCodes.includes(
+            role.role_code
+          ) &&
+          roleCoversStation(
+            role,
+            station
+          )
+        );
+
+      }
+    );
+
+}
+
+
+function canViewStation(
+  station
+) {
+
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  return currentUserHasScopedRole(
+    ADMINISTRATION_OFFICER_ROLES,
+    station
   );
 
 }
 
 
-/* =========================================================
-   DIVISION NAME
-========================================================= */
-
-function getDivisionName(
-  divisionId
+function canViewDivision(
+  division
 ) {
 
-  if (!divisionId) {
-    return "";
+  if (
+    !division
+  ) {
+
+    return false;
+
   }
 
 
-  const division =
-    administrationDivisions
-      .find(
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  return adminState
+    .accessRoles
+    .some(
+      function (role) {
+
+        if (
+          !ADMINISTRATION_OFFICER_ROLES
+            .includes(
+              role.role_code
+            )
+        ) {
+
+          return false;
+
+        }
+
+
+        if (
+          role.division_id
+        ) {
+
+          return (
+            role.division_id ===
+              division.id
+          );
+
+        }
+
+
+        if (
+          role.station_id
+        ) {
+
+          const station =
+            adminState
+              .stations
+              .find(
+                function (item) {
+
+                  return (
+                    item.id ===
+                      role.station_id
+                  );
+
+                }
+              );
+
+
+          return (
+            station
+              ?.division_id ===
+            division.id
+          );
+
+        }
+
+
+        return false;
+
+      }
+    );
+
+}
+
+
+function getVisibleDivisions() {
+
+  return adminState
+    .divisions
+    .filter(
+      function (division) {
+
+        return canViewDivision(
+          division
+        );
+
+      }
+    );
+
+}
+
+
+function getVisibleStations() {
+
+  return adminState
+    .stations
+    .filter(
+      function (station) {
+
+        return canViewStation(
+          station
+        );
+
+      }
+    );
+
+}
+
+
+function canManageStationAssignments(
+  station
+) {
+
+  return currentUserHasScopedRole(
+    ADMINISTRATION_OFFICER_ROLES,
+    station
+  );
+
+}
+
+
+function canManageApprovalRoute(
+  station
+) {
+
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  return currentUserHasScopedRole(
+    ROUTE_MANAGER_ROLES,
+    station
+  );
+
+}
+
+
+function canChangeFinalApprover(
+  station
+) {
+
+  return Boolean(
+    adminState.isSystemAdmin &&
+    station
+  );
+
+}
+
+
+function canAssignRole(
+  roleCode,
+  scope,
+  station
+) {
+
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  if (
+    !canManageStationAssignments(
+      station
+    )
+  ) {
+
+    return false;
+
+  }
+
+
+  return (
+    scope ===
+      "STATION" &&
+    OFFICER_ASSIGNABLE_ROLES
+      .includes(
+        roleCode
+      )
+  );
+
+}
+
+
+function canDeactivateRoleAssignment(
+  role,
+  station
+) {
+
+  if (
+    adminState.isSystemAdmin
+  ) {
+
+    return true;
+
+  }
+
+
+  if (
+    !role ||
+    !station ||
+    !canManageStationAssignments(
+      station
+    )
+  ) {
+
+    return false;
+
+  }
+
+
+  return (
+    role.station_id ===
+      station.id &&
+    OFFICER_ASSIGNABLE_ROLES
+      .includes(
+        role.role_code
+      )
+  );
+
+}
+
+
+async function verifyAdministrationAccess() {
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    throw new Error(
+      "Supabase connection unavailable."
+    );
+
+  }
+
+
+  const {
+    data,
+    error
+  } =
+    await client.auth.getUser();
+
+
+  if (error) {
+
+    throw error;
+
+  }
+
+
+  const user =
+    data?.user;
+
+
+  if (!user) {
+
+    throw new Error(
+      "Login session not found."
+    );
+
+  }
+
+
+  adminState.currentUser =
+    user;
+
+
+  const result =
+    await client
+      .from(
+        "user_roles"
+      )
+      .select(`
+      id,
+      user_id,
+      role_code,
+      station_id,
+      division_id,
+      is_active
+      `)
+      .eq(
+        "user_id",
+        user.id
+      )
+      .eq(
+        "is_active",
+        true
+      );
+
+
+  if (
+    result.error
+  ) {
+
+    throw result.error;
+
+  }
+
+
+  adminState.accessRoles =
+    result.data ||
+    [];
+
+
+  adminState.isSystemAdmin =
+    adminState
+      .accessRoles
+      .some(
+        function (role) {
+
+          return (
+            role.role_code ===
+            "SYSTEM_ADMIN"
+          );
+
+        }
+      );
+
+
+  const hasOfficerAccess =
+    adminState
+      .accessRoles
+      .some(
+        function (role) {
+
+          return ADMINISTRATION_OFFICER_ROLES
+            .includes(
+              role.role_code
+            );
+
+        }
+      );
+
+
+  if (
+    !adminState.isSystemAdmin &&
+    !hasOfficerAccess
+  ) {
+
+    throw new Error(
+      "Administration access is available only to authorized officers and System Administrators."
+    );
+
+  }
+
+}
+
+
+  /* =======================================================
+     LOAD DATA
+  ======================================================= */
+
+  async function loadAdministrationData() {
+
+    const client =
+      await waitForSupabaseClient();
+
+
+    /* DIVISIONS */
+
+    const divisionsResult =
+      await client
+        .from("divisions")
+        .select(`
+          id,
+          division_name,
+          division_code,
+          zone_name,
+          display_order,
+          is_active
+        `)
+        .order(
+          "display_order",
+          {
+            ascending: true
+          }
+        );
+
+
+    if (divisionsResult.error) {
+
+      throw divisionsResult.error;
+
+    }
+
+
+    adminState.divisions =
+      divisionsResult.data ||
+      [];
+
+
+    /* STATIONS */
+
+    const stationsResult =
+      await client
+        .from("stations")
+        .select(`
+          id,
+          station_name,
+          station_code,
+          division_id,
+          division,
+          sectional_incharge_designation,
+          ctr_status,
+          current_version,
+          is_active
+        `)
+        .order(
+          "station_name",
+          {
+            ascending: true
+          }
+        );
+
+
+    if (stationsResult.error) {
+
+      throw stationsResult.error;
+
+    }
+
+
+    adminState.stations =
+      stationsResult.data ||
+      [];
+
+
+    /* PROFILES */
+
+    const profilesResult =
+      await client
+        .from("user_profiles")
+        .select(`
+          id,
+          full_name,
+          designation
+        `)
+        .order(
+          "full_name",
+          {
+            ascending: true
+          }
+        );
+
+
+    if (profilesResult.error) {
+
+      throw profilesResult.error;
+
+    }
+
+
+    adminState.profiles =
+      profilesResult.data ||
+      [];
+
+
+    await reloadRoles();
+
+    await reloadRoutes();
+
+  }
+
+
+
+  /* =======================================================
+   ADMINISTRATION SECURE DATA SNAPSHOT
+======================================================= */
+
+async function refreshAdministrationData() {
+
+  const client =
+    await waitForSupabaseClient();
+
+  if (!client) {
+    throw new Error(
+      "Supabase connection unavailable."
+    );
+  }
+
+  const {
+    data,
+    error
+  } =
+    await client.rpc(
+      "manage_get_administration_data"
+    );
+
+  if (error) {
+    throw error;
+  }
+
+  if (
+    !data ||
+    data.success !== true
+  ) {
+    throw new Error(
+      "Administration data could not be loaded."
+    );
+  }
+
+  adminState.isSystemAdmin =
+    data.is_system_admin === true;
+
+  adminState.divisions =
+    Array.isArray(data.divisions)
+      ? data.divisions
+      : [];
+
+  adminState.stations =
+    Array.isArray(data.stations)
+      ? data.stations
+      : [];
+
+  adminState.profiles =
+    Array.isArray(data.profiles)
+      ? data.profiles
+      : [];
+
+  adminState.roles =
+    Array.isArray(data.roles)
+      ? data.roles
+      : [];
+
+  adminState.approvalRoutes =
+    Array.isArray(
+      data.approval_routes
+    )
+      ? data.approval_routes
+      : [];
+
+  adminState.approvalSteps =
+    Array.isArray(
+      data.approval_steps
+    )
+      ? data.approval_steps
+      : [];
+
+  if (
+    adminState.selectedDivision?.id
+  ) {
+
+    const selectedDivisionId =
+      adminState.selectedDivision.id;
+
+    adminState.selectedDivision =
+      adminState.divisions.find(
+        function (division) {
+          return (
+            division.id ===
+            selectedDivisionId
+          );
+        }
+      ) || null;
+  }
+
+  if (
+    adminState.selectedStation?.id
+  ) {
+
+    const selectedStationId =
+      adminState.selectedStation.id;
+
+    adminState.selectedStation =
+      adminState.stations.find(
+        function (station) {
+          return (
+            station.id ===
+            selectedStationId
+          );
+        }
+      ) || null;
+  }
+
+  if (
+    adminState.selectedRoute?.id
+  ) {
+
+    const selectedRouteId =
+      adminState.selectedRoute.id;
+
+    adminState.selectedRoute =
+      adminState.approvalRoutes.find(
+        function (route) {
+          return (
+            route.id ===
+            selectedRouteId
+          );
+        }
+      ) || null;
+  }
+
+}
+
+
+/* =======================================================
+   LOAD DATA
+======================================================= */
+
+async function loadAdministrationData() {
+
+  await refreshAdministrationData();
+
+}
+
+
+/* =======================================================
+   RELOAD PROFILES
+======================================================= */
+
+async function reloadProfiles() {
+
+  await refreshAdministrationData();
+
+}
+
+
+/* =======================================================
+   RELOAD ROLES
+======================================================= */
+
+async function reloadRoles() {
+
+  await refreshAdministrationData();
+
+}
+
+
+/* =======================================================
+   RELOAD APPROVAL ROUTES
+======================================================= */
+
+async function reloadRoutes() {
+
+  await refreshAdministrationData();
+
+}
+
+  /* =======================================================
+     PROFILE
+  ======================================================= */
+
+  function officerLabel(profile, id) {
+    if (!id) return "Not Assigned";
+    return profile?.full_name?.trim() || "Name missing · ID " + String(id).slice(0,8);
+  }
+
+  function getProfile(
+    userId
+  ) {
+
+    return (
+      adminState.profiles.find(
+        function (profile) {
+
+          return (
+            profile.id ===
+            userId
+          );
+
+        }
+      ) ||
+      null
+    );
+
+  }
+
+
+  /* =======================================================
+     DIVISION STATIONS
+  ======================================================= */
+
+  function getDivisionStations(
+    division
+  ) {
+
+    if (!division) {
+
+      return [];
+
+    }
+    if (
+  !canViewDivision(
+    division
+  )
+) {
+
+  console.warn(
+    "Unauthorized Administration division access blocked:",
+    divisionId
+  );
+
+
+  alert(
+    "You are not authorized to manage this division."
+  );
+
+
+  showDivisionLevel();
+
+
+  return;
+
+}
+
+
+    return adminState.stations.filter(
+      function (station) {
+
+        if (
+          station.division_id
+        ) {
+
+          return (
+            station.division_id ===
+            division.id
+          );
+
+        }
+
+
+        return (
+          station.division ===
+          division.division_name
+        );
+
+      }
+    );
+
+  }
+
+
+  /* =======================================================
+     APPLICABLE USER ROLES
+  ======================================================= */
+
+  function getApplicableRoles(
+    station
+  ) {
+
+    if (!station) {
+
+      return [];
+
+    }
+
+
+    const divisionId =
+      station.division_id ||
+      adminState
+        .selectedDivision
+        ?.id;
+
+
+    return adminState.roles.filter(
+      function (role) {
+
+        if (
+          role.is_active !==
+          true
+        ) {
+
+          return false;
+
+        }
+
+
+        if (
+          role.role_code ===
+          "SYSTEM_ADMIN"
+        ) {
+
+          return false;
+
+        }
+
+
+        if (
+          role.station_id ===
+          station.id
+        ) {
+
+          return true;
+
+        }
+
+
+        if (
+          !role.station_id &&
+          role.division_id ===
+            divisionId
+        ) {
+
+          return true;
+
+        }
+
+
+        return false;
+
+      }
+    );
+
+  }
+
+
+  function getUniqueStationUsers(
+    station
+  ) {
+
+    return [
+      ...new Set(
+
+        getApplicableRoles(
+          station
+        )
+          .map(
+            function (role) {
+
+              return role.user_id;
+
+            }
+          )
+          .filter(Boolean)
+
+      )
+    ];
+
+  }
+
+
+  /* =======================================================
+     APPROVAL ROUTE
+  ======================================================= */
+
+  function getStationRoute(
+    station
+  ) {
+
+    if (!station) {
+
+      return null;
+
+    }
+
+
+    /*
+       Station specific route has priority.
+    */
+
+    const stationRoute =
+      adminState
+        .approvalRoutes
+        .find(
+          function (route) {
+
+            return (
+              route.scope_type ===
+                "STATION" &&
+              route.station_id ===
+                station.id
+            );
+
+          }
+        );
+
+
+    if (stationRoute) {
+
+      return stationRoute;
+
+    }
+
+
+    /*
+       Otherwise use Division route.
+    */
+
+    return (
+      adminState
+        .approvalRoutes
+        .find(
+          function (route) {
+
+            return (
+              route.scope_type ===
+                "DIVISION" &&
+              route.division_id ===
+                station.division_id
+            );
+
+          }
+        ) ||
+      null
+    );
+
+  }
+
+
+  function getRouteSteps(
+    routeId
+  ) {
+
+    return adminState
+      .approvalSteps
+      .filter(
+        function (step) {
+
+          return (
+            step.route_id ===
+              routeId &&
+            step.is_active ===
+              true
+          );
+
+        }
+      )
+      .sort(
+        function (a, b) {
+
+          return (
+            Number(
+              a.step_order
+            ) -
+            Number(
+              b.step_order
+            )
+          );
+
+        }
+      );
+
+  }
+
+
+  function getAllRouteSteps(
+    routeId
+  ) {
+
+    return adminState
+      .approvalSteps
+      .filter(
+        function (step) {
+
+          return (
+            step.route_id ===
+            routeId
+          );
+
+        }
+      );
+
+  }
+
+
+  /* =======================================================
+     REVIEW OFFICER USERS
+  ======================================================= */
+
+  function getEligibleReviewOfficers() {
+
+    const station =
+      adminState.selectedStation;
+
+
+    if (!station) {
+
+      return [];
+
+    }
+
+
+    const divisionId =
+      station.division_id ||
+      adminState
+        .selectedDivision
+        ?.id;
+
+
+    const userIds =
+      new Set();
+
+
+    adminState.roles.forEach(
+      function (role) {
+
+        if (
+          role.is_active !==
+          true
+        ) {
+
+          return;
+
+        }
+
+
+        /*
+           Add Review Officer dropdown specifically
+           requires REVIEW_OFFICER role.
+        */
+
+        if (
+          role.role_code !==
+          "REVIEW_OFFICER"
+        ) {
+
+          return;
+
+        }
+
+
+        if (
+          role.station_id ===
+          station.id
+        ) {
+
+          userIds.add(
+            role.user_id
+          );
+
+          return;
+
+        }
+
+
+        if (
+          !role.station_id &&
+          role.division_id ===
+            divisionId
+        ) {
+
+          userIds.add(
+            role.user_id
+          );
+
+        }
+
+      }
+    );
+
+
+    return adminState.profiles.filter(
+      function (profile) {
+
+        return userIds.has(
+          profile.id
+        );
+
+      }
+    );
+
+  }
+
+
+  /* =======================================================
+     DIVISION LEVEL
+  ======================================================= */
+
+  function showDivisionLevel() {
+
+    adminState.currentLevel =
+      "DIVISIONS";
+
+
+    adminState.selectedDivision =
+      null;
+
+
+    adminState.selectedStation =
+      null;
+
+
+    adminDivisionSection.style.display =
+      "block";
+
+
+    adminStationSection.style.display =
+      "none";
+
+
+    adminUsersSection.style.display =
+      "none";
+
+
+    adminNavigation.style.display =
+      "none";
+
+
+    adminSearchToolbar.style.display =
+      "flex";
+
+
+    adminPageTitle.textContent =
+      "Administration";
+
+
+    adminPageDescription.textContent =
+      "Manage authorized users, station access and approval workflow assignments."
+
+
+    adminSearchLabel.textContent =
+      "Search Division";
+
+
+    adminSearch.placeholder =
+      "Search division name or code...";
+
+
+    adminSearch.value =
+      "";
+
+
+    adminCountLabel.textContent =
+      "Divisions";
+
+
+    renderDivisions();
+
+  }
+
+
+  /* =======================================================
+     RENDER DIVISIONS
+  ======================================================= */
+
+  function renderDivisions() {
+
+    const search =
+      (
+        adminSearch.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+
+  const divisions =
+  getVisibleDivisions()
+    .filter(
+      function (division) {
+
+        const text =
+          `
+            ${division.division_name || ""}
+            ${division.division_code || ""}
+          `
+            .toLowerCase();
+
+
+        return text.includes(
+          search
+        );
+
+      }
+    );
+
+
+    adminRecordCount.textContent =
+      divisions.length;
+
+
+    adminDivisionList.innerHTML =
+      "";
+
+
+    adminDivisionEmpty.style.display =
+      divisions.length
+        ? "none"
+        : "block";
+
+
+    divisions.forEach(
+      function (division) {
+
+        const stations =
+          getDivisionStations(
+            division
+          );
+
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+
+        card.className =
+          "station-management-card";
+
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                DIVISION
+              </span>
+
+              <h3>
+                ${escapeHtml(
+                  division.division_name
+                )}
+              </h3>
+
+            </div>
+
+
+            <span class="station-status-badge">
+
+              ${
+                division.is_active ===
+                false
+                  ? "INACTIVE"
+                  : "ACTIVE"
+              }
+
+            </span>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Division Code
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  division.division_code ||
+                  "—"
+                )}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Railway Zone
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  division.zone_name ||
+                  "—"
+                )}
+              </strong>
+
+            </div>
+
+
+            <div>
+
+              <span>
+                Stations
+              </span>
+
+              <strong>
+                ${stations.length}
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          <div class="station-card-actions">
+
+            <button
+              type="button"
+              class="primary-action"
+              data-division="${escapeHtml(
+                division.id
+              )}"
+            >
+              Open Division
+            </button>
+
+          </div>
+
+        `;
+
+
+        adminDivisionList.appendChild(
+          card
+        );
+
+      }
+    );
+
+
+    adminDivisionList
+      .querySelectorAll(
+        "[data-division]"
+      )
+      .forEach(
+        function (button) {
+
+          button.addEventListener(
+            "click",
+            function () {
+
+              openDivision(
+                button.dataset
+                  .division
+              );
+
+            }
+          );
+
+        }
+      );
+
+  }
+
+
+  /* =======================================================
+     OPEN DIVISION
+  ======================================================= */
+
+  function openDivision(
+    divisionId
+  ) {
+
+    const division =
+      adminState.divisions.find(
         function (item) {
 
           return (
@@ -364,1731 +1884,210 @@ function getDivisionName(
       );
 
 
-  return (
-    division?.division_name ||
-    ""
-  );
+    if (!division) {
 
-}
-
-
-/* =========================================================
-   STATION NAME
-========================================================= */
-
-function getStationName(
-  stationId
-) {
-
-  if (!stationId) {
-    return "";
-  }
-
-
-  const station =
-    administrationStations
-      .find(
-        function (item) {
-
-          return (
-            item.id ===
-            stationId
-          );
-
-        }
-      );
-
-
-  if (!station) {
-    return "";
-  }
-
-
-  const stationCode =
-    station.station_code
-      ? ` (${station.station_code})`
-      : "";
-
-
-  return (
-    `${station.station_name}${stationCode}`
-  );
-
-}
-
-
-/* =========================================================
-   WAIT FOR ROLE-ACCESS.JS
-========================================================= */
-
-function waitForCtrAccess(
-  timeoutMs = 10000
-) {
-
-  return new Promise(
-    function (resolve) {
-
-      const startTime =
-        Date.now();
-
-
-      function checkAccess() {
-
-        if (
-          window.ctrAccess &&
-          window.ctrAccess.ready
-        ) {
-
-          resolve(
-            true
-          );
-
-          return;
-        }
-
-
-        if (
-          Date.now() -
-          startTime >=
-          timeoutMs
-        ) {
-
-          resolve(
-            false
-          );
-
-          return;
-        }
-
-
-        setTimeout(
-          checkAccess,
-          100
-        );
-
-      }
-
-
-      checkAccess();
+      return;
 
     }
-  );
 
-}
 
+    adminState.currentLevel =
+      "STATIONS";
 
-/* =========================================================
-   SYSTEM ADMIN CHECK
-========================================================= */
 
-function isCurrentUserSystemAdmin() {
+    adminState.selectedDivision =
+      division;
 
-  return Boolean(
-    window.ctrAccess &&
-    window.ctrAccess.ready &&
-    window.ctrAccess
-      .isSystemAdmin?.()
-  );
 
-}
+    adminDivisionSection.style.display =
+      "none";
 
 
-/* =========================================================
-   LOAD USER PROFILES
-========================================================= */
+    adminStationSection.style.display =
+      "block";
 
-async function loadUserProfiles() {
 
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from(
-        "user_profiles"
-      )
-      .select(
-        `
-          id,
-          full_name,
-          employee_number,
-          phone,
-          designation,
-          is_active
-        `
-      );
+    adminUsersSection.style.display =
+      "none";
 
 
-  if (error) {
-    throw error;
-  }
+    adminNavigation.style.display =
+      "flex";
 
 
-  administrationProfiles =
-    (data || [])
-      .sort(
-        function (
-          first,
-          second
-        ) {
+    adminSearchToolbar.style.display =
+      "flex";
 
-          return (
-            getProfileDisplayName(
-              first
-            )
-              .localeCompare(
-                getProfileDisplayName(
-                  second
-                )
-              )
-          );
 
-        }
-      );
+    adminCurrentSelection.textContent =
+      division.division_name;
 
-}
 
+    adminDivisionHeading.textContent =
+      `${division.division_name} Stations`;
 
-/* =========================================================
-   LOAD DIVISIONS
-========================================================= */
 
-async function loadAdministrationDivisions() {
+    adminPageTitle.textContent =
+      division.division_name;
 
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from(
-        "divisions"
-      )
-      .select(
-        `
-          id,
-          division_name,
-          division_code,
-          zone_name,
-          display_order,
-          is_active
-        `
-      )
-      .eq(
-        "is_active",
-        true
-      )
-      .order(
-        "display_order",
-        {
-          ascending:
-            true
-        }
-      )
-      .order(
-        "division_name",
-        {
-          ascending:
-            true
-        }
-      );
 
+    adminPageDescription.textContent =
+      "Select a station to manage authorized users and approval workflow assignments."
 
-  if (error) {
-    throw error;
-  }
 
+    adminSearchLabel.textContent =
+      "Search Station";
 
-  administrationDivisions =
-    data || [];
 
-}
+    adminSearch.placeholder =
+      "Search station name or code...";
 
 
-/* =========================================================
-   LOAD STATIONS
-========================================================= */
-
-async function loadAdministrationStations() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from(
-        "stations"
-      )
-      .select(
-        `
-          id,
-          station_name,
-          station_code,
-          division_id,
-          is_active
-        `
-      )
-      .eq(
-        "is_active",
-        true
-      )
-      .order(
-        "station_name",
-        {
-          ascending:
-            true
-        }
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  administrationStations =
-    data || [];
-
-}
-
-
-/* =========================================================
-   LOAD ACTIVE USER ROLES
-========================================================= */
-
-async function loadAdministrationRoles() {
-
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from(
-        "user_roles"
-      )
-      .select(
-        `
-          id,
-          user_id,
-          role_code,
-          division_id,
-          station_id,
-          is_active
-        `
-      )
-      .eq(
-        "is_active",
-        true
-      );
-
-
-  if (error) {
-    throw error;
-  }
-
-
-  administrationRoles =
-    data || [];
-
-}
-
-
-/* =========================================================
-   POPULATE USER SELECT
-========================================================= */
-
-function populateUserSelect() {
-
-  if (!roleUser) {
-    return;
-  }
-
-
-  const oldValue =
-    roleUser.value;
-
-
-  roleUser.innerHTML = `
-    <option value="">
-      Select User
-    </option>
-  `;
-
-
-  administrationProfiles
-    .filter(
-      function (profile) {
-
-        return (
-          profile.is_active !==
-          false
-        );
-
-      }
-    )
-    .forEach(
-      function (profile) {
-
-        const option =
-          document.createElement(
-            "option"
-          );
-
-
-        option.value =
-          profile.id;
-
-
-        const designation =
-          String(
-            profile.designation ||
-            ""
-          )
-            .trim();
-
-
-        option.textContent =
-          designation
-            ? `${getProfileDisplayName(
-                profile
-              )} — ${designation}`
-            : getProfileDisplayName(
-                profile
-              );
-
-
-        roleUser.appendChild(
-          option
-        );
-
-      }
-    );
-
-
-  if (
-    administrationProfiles
-      .some(
-        function (profile) {
-
-          return (
-            profile.id ===
-            oldValue
-          );
-
-        }
-      )
-  ) {
-
-    roleUser.value =
-      oldValue;
-
-  }
-
-}
-
-
-/* =========================================================
-   POPULATE DIVISION SELECT
-========================================================= */
-
-function populateDivisionSelect() {
-
-  if (!roleDivision) {
-    return;
-  }
-
-
-  const oldValue =
-    roleDivision.value;
-
-
-  roleDivision.innerHTML = `
-    <option value="">
-      Select Division
-    </option>
-  `;
-
-
-  administrationDivisions
-    .forEach(
-      function (division) {
-
-        const option =
-          document.createElement(
-            "option"
-          );
-
-
-        option.value =
-          division.id;
-
-
-        option.textContent =
-          division.division_code
-            ? `${division.division_name} (${division.division_code})`
-            : division.division_name;
-
-
-        roleDivision.appendChild(
-          option
-        );
-
-      }
-    );
-
-
-  if (
-    administrationDivisions
-      .some(
-        function (division) {
-
-          return (
-            division.id ===
-            oldValue
-          );
-
-        }
-      )
-  ) {
-
-    roleDivision.value =
-      oldValue;
-
-  }
-
-}
-
-
-/* =========================================================
-   POPULATE STATION SELECT
-========================================================= */
-
-function populateStationSelect() {
-
-  if (!roleStation) {
-    return;
-  }
-
-
-  const selectedDivisionId =
-    roleDivision
-      ? roleDivision.value
-      : "";
-
-
-  const previousValue =
-    roleStation.value;
-
-
-  roleStation.innerHTML = `
-    <option value="">
-      ${
-        selectedDivisionId
-          ? "Select Station"
-          : "Select Division First"
-      }
-    </option>
-  `;
-
-
-  if (!selectedDivisionId) {
-
-    roleStation.disabled =
-      true;
-
-    return;
-
-  }
-
-
-  const filteredStations =
-    administrationStations
-      .filter(
-        function (station) {
-
-          return (
-            station.division_id ===
-            selectedDivisionId
-          );
-
-        }
-      );
-
-
-  filteredStations
-    .forEach(
-      function (station) {
-
-        const option =
-          document.createElement(
-            "option"
-          );
-
-
-        option.value =
-          station.id;
-
-
-        option.textContent =
-          station.station_code
-            ? `${station.station_name} (${station.station_code})`
-            : station.station_name;
-
-
-        roleStation.appendChild(
-          option
-        );
-
-      }
-    );
-
-
-  roleStation.disabled =
-    false;
-
-
-  if (
-    filteredStations
-      .some(
-        function (station) {
-
-          return (
-            station.id ===
-            previousValue
-          );
-
-        }
-      )
-  ) {
-
-    roleStation.value =
-      previousValue;
-
-  }
-
-}
-
-
-/* =========================================================
-   CONFIGURE SCOPE OPTIONS
-========================================================= */
-
-function configureScopeOptions() {
-
-  if (
-    !roleCode ||
-    !roleScopeType
-  ) {
-
-    return;
-  }
-
-
-  const selectedRole =
-    roleCode.value;
-
-
-  let allowedScopes =
-    [];
-
-
-  if (
-    GLOBAL_ONLY_ROLES
-      .includes(
-        selectedRole
-      )
-  ) {
-
-    allowedScopes = [
-      "GLOBAL"
-    ];
-
-  }
-
-  else if (
-    STATION_ONLY_ROLES
-      .includes(
-        selectedRole
-      )
-  ) {
-
-    allowedScopes = [
-      "STATION"
-    ];
-
-  }
-
-  else if (
-    DIVISION_OR_STATION_ROLES
-      .includes(
-        selectedRole
-      )
-  ) {
-
-    allowedScopes = [
-      "DIVISION",
-      "STATION"
-    ];
-
-  }
-
-
-  Array
-    .from(
-      roleScopeType.options
-    )
-    .forEach(
-      function (option) {
-
-        if (
-          option.value ===
-          ""
-        ) {
-
-          option.disabled =
-            false;
-
-          return;
-        }
-
-
-        option.disabled =
-          !allowedScopes
-            .includes(
-              option.value
-            );
-
-      }
-    );
-
-
-  if (
-    allowedScopes.length ===
-    1
-  ) {
-
-    roleScopeType.value =
-      allowedScopes[0];
-
-  }
-
-  else if (
-    !allowedScopes
-      .includes(
-        roleScopeType.value
-      )
-  ) {
-
-    roleScopeType.value =
+    adminSearch.value =
       "";
 
-  }
+
+    adminCountLabel.textContent =
+      "Stations";
 
 
-  updateScopeFields();
-
-}
-
-
-/* =========================================================
-   UPDATE SCOPE FIELDS
-========================================================= */
-
-function updateScopeFields() {
-
-  const scope =
-    roleScopeType
-      ? roleScopeType.value
-      : "";
-
-
-  /* -------------------------------------------------------
-     DIVISION FIELD
-  ------------------------------------------------------- */
-
-  if (roleDivisionField) {
-
-    roleDivisionField.hidden =
-      (
-        scope !==
-        "DIVISION" &&
-        scope !==
-        "STATION"
-      );
+    renderStations();
 
   }
 
 
-  if (roleDivision) {
+  /* =======================================================
+     RENDER STATIONS
+  ======================================================= */
 
-    roleDivision.disabled =
-      (
-        scope !==
-        "DIVISION" &&
-        scope !==
-        "STATION"
-      );
+  function renderStations() {
+
+    const division =
+      adminState.selectedDivision;
 
 
-    if (
-      scope !==
-      "DIVISION" &&
-      scope !==
-      "STATION"
-    ) {
+    if (!division) {
 
-      roleDivision.value =
-        "";
+      return;
 
     }
 
-  }
 
-
-  /* -------------------------------------------------------
-     STATION FIELD
-  ------------------------------------------------------- */
-
-  if (roleStationField) {
-
-    roleStationField.hidden =
+    const search =
       (
-        scope !==
-        "STATION"
-      );
-
-  }
-
-
-  if (roleStation) {
-
-    if (
-      scope !==
-      "STATION"
-    ) {
-
-      roleStation.value =
-        "";
-
-      roleStation.disabled =
-        true;
-
-    }
-
-  }
-
-
-  if (
-    scope ===
-    "STATION"
-  ) {
-
-    populateStationSelect();
-
-  }
-
-}
-
-
-/* =========================================================
-   RESET ROLE FORM
-========================================================= */
-
-function clearRoleForm() {
-
-  if (roleUser) {
-    roleUser.value = "";
-  }
-
-
-  if (roleCode) {
-    roleCode.value = "";
-  }
-
-
-  if (roleScopeType) {
-    roleScopeType.value = "";
-  }
-
-
-  if (roleDivision) {
-    roleDivision.value = "";
-  }
-
-
-  if (roleStation) {
-
-    roleStation.innerHTML = `
-      <option value="">
-        Select Division First
-      </option>
-    `;
-
-    roleStation.value = "";
-
-    roleStation.disabled =
-      true;
-
-  }
-
-
-  configureScopeOptions();
-
-  showRoleMessage(
-    ""
-  );
-
-}
-
-
-/* =========================================================
-   VALIDATE ROLE FORM
-========================================================= */
-
-function validateRoleAssignment() {
-
-  const selectedUserId =
-    roleUser
-      ? roleUser.value
-      : "";
-
-  const selectedRole =
-    roleCode
-      ? roleCode.value
-      : "";
-
-  const selectedScope =
-    roleScopeType
-      ? roleScopeType.value
-      : "";
-
-  const selectedDivision =
-    roleDivision
-      ? roleDivision.value
-      : "";
-
-  const selectedStation =
-    roleStation
-      ? roleStation.value
-      : "";
-
-
-  if (!selectedUserId) {
-
-    throw new Error(
-      "Please select a user."
-    );
-
-  }
-
-
-  if (!selectedRole) {
-
-    throw new Error(
-      "Please select a role."
-    );
-
-  }
-
-
-  if (!selectedScope) {
-
-    throw new Error(
-      "Please select an access scope."
-    );
-
-  }
-
-
-  if (
-    selectedRole ===
-    "SYSTEM_ADMIN" &&
-    selectedScope !==
-    "GLOBAL"
-  ) {
-
-    throw new Error(
-      "System Admin must use Global scope."
-    );
-
-  }
-
-
-  if (
-    STATION_ONLY_ROLES
-      .includes(
-        selectedRole
-      ) &&
-    selectedScope !==
-    "STATION"
-  ) {
-
-    throw new Error(
-      `${getRoleLabel(
-        selectedRole
-      )} must use Station scope.`
-    );
-
-  }
-
-
-  if (
-    DIVISION_OR_STATION_ROLES
-      .includes(
-        selectedRole
-      ) &&
-    ![
-      "DIVISION",
-      "STATION"
-    ]
-      .includes(
-        selectedScope
+        adminSearch.value ||
+        ""
       )
-  ) {
-
-    throw new Error(
-      `${getRoleLabel(
-        selectedRole
-      )} must use Division or Station scope.`
-    );
-
-  }
-
-
-  if (
-    selectedScope ===
-    "DIVISION" &&
-    !selectedDivision
-  ) {
-
-    throw new Error(
-      "Please select a division."
-    );
-
-  }
-
-
-  if (
-    selectedScope ===
-    "STATION"
-  ) {
-
-    if (!selectedDivision) {
-
-      throw new Error(
-        "Please select a division first."
-      );
-
-    }
-
-
-    if (!selectedStation) {
-
-      throw new Error(
-        "Please select a station."
-      );
-
-    }
-
-
-    const station =
-      administrationStations
-        .find(
-          function (item) {
-
-            return (
-              item.id ===
-              selectedStation
-            );
-
-          }
-        );
-
-
-    if (
-      !station ||
-      station.division_id !==
-      selectedDivision
-    ) {
-
-      throw new Error(
-        "Selected station does not belong to the selected division."
-      );
-
-    }
-
-  }
-
-
-  return {
-
-    userId:
-      selectedUserId,
-
-    roleCode:
-      selectedRole,
-
-    scope:
-      selectedScope,
-
-    /*
-      IMPORTANT:
-      A role is either global, division-scoped
-      OR station-scoped.
-
-      For station scope we use station_id only.
-      division_id is kept null in user_roles so
-      we do not create two scopes at the same time.
-    */
-
-    divisionId:
-      selectedScope ===
-      "DIVISION"
-        ? selectedDivision
-        : null,
-
-    stationId:
-      selectedScope ===
-      "STATION"
-        ? selectedStation
-        : null
-
-  };
-
-}
-
-
-/* =========================================================
-   ASSIGN ROLE
-   SECURE DATABASE RPC
-========================================================= */
-
-async function assignUserRole() {
-
-  if (
-    !isCurrentUserSystemAdmin()
-  ) {
-
-    showRoleMessage(
-      "System Admin permission required for this action.",
-      "error"
-    );
-
-    return;
-
-  }
-
-
-  let assignment;
-
-
-  try {
-
-    assignment =
-      validateRoleAssignment();
-
-  }
-
-  catch (error) {
-
-    showRoleMessage(
-      error.message,
-      "error"
-    );
-
-    return;
-
-  }
-
-
-  if (assignRoleButton) {
-
-    assignRoleButton.disabled =
-      true;
-
-    assignRoleButton.textContent =
-      "Assigning...";
-
-  }
-
-
-  showRoleMessage(
-    "Assigning role...",
-    ""
-  );
-
-
-  try {
-
-    const {
-      data,
-      error
-    } =
-      await supabaseClient
-        .rpc(
-          "admin_assign_user_role",
-          {
-
-            p_user_id:
-              assignment.userId,
-
-            p_role_code:
-              assignment.roleCode,
-
-            p_station_id:
-              assignment.stationId,
-
-            p_division_id:
-              assignment.divisionId
-
-          }
-        );
-
-
-    if (error) {
-      throw error;
-    }
-
-
-    if (
-      data &&
-      typeof data ===
-      "object" &&
-      data.success ===
-      false
-    ) {
-
-      throw new Error(
-        data.message ||
-        "Role could not be assigned."
-      );
-
-    }
-
-
-    showRoleMessage(
-      "Role assigned successfully.",
-      "success"
-    );
-
-
-    await loadAdministrationRoles();
-
-    renderUsers();
-
-
-    /*
-      Keep selected user visible so another role
-      can be assigned if required.
-    */
-
-    if (roleCode) {
-      roleCode.value = "";
-    }
-
-
-    if (roleScopeType) {
-      roleScopeType.value = "";
-    }
-
-
-    if (roleDivision) {
-      roleDivision.value = "";
-    }
-
-
-    if (roleStation) {
-
-      roleStation.value = "";
-
-      roleStation.innerHTML = `
-        <option value="">
-          Select Division First
-        </option>
-      `;
-
-    }
-
-
-    configureScopeOptions();
-
-  }
-
-  catch (error) {
-
-    console.error(
-      "Assign role error:",
-      error
-    );
-
-
-    showRoleMessage(
-      error.message ||
-      "Role could not be assigned.",
-      "error"
-    );
-
-  }
-
-  finally {
-
-    if (assignRoleButton) {
-
-      assignRoleButton.disabled =
-        false;
-
-      assignRoleButton.textContent =
-        "Assign Role";
-
-    }
-
-  }
-
-}
-
-
-/* =========================================================
-   DEACTIVATE ROLE
-   SECURE DATABASE RPC
-========================================================= */
-
-async function deactivateUserRole(
-  roleId
-) {
-
-  if (
-    !isCurrentUserSystemAdmin()
-  ) {
-
-    alert(
-      "System Admin permission required for this action."
-    );
-
-    return;
-
-  }
-
-
-  const role =
-    administrationRoles
-      .find(
-        function (item) {
-
-          return (
-            String(
-              item.id
-            ) ===
-            String(
-              roleId
-            )
-          );
+        .trim()
+        .toLowerCase();
+
+
+   const stations =
+  getDivisionStations(
+    division
+  )
+    .filter(
+      function (station) {
+
+        /*
+           System Admin sees every station.
+
+           Officers see only stations covered
+           by their own active role scope.
+        */
+
+        if (
+          !canViewStation(
+            station
+          )
+        ) {
+
+          return false;
 
         }
-      );
 
 
-  if (!role) {
-    return;
-  }
+        const text =
+          `
+            ${station.station_name || ""}
+            ${station.station_code || ""}
+          `
+            .toLowerCase();
 
 
-  const profile =
-    administrationProfiles
-      .find(
-        function (item) {
-
-          return (
-            item.id ===
-            role.user_id
-          );
-
-        }
-      );
-
-
-  const userName =
-    profile
-      ? getProfileDisplayName(
-          profile
-        )
-      : "this user";
-
-
-  const confirmed =
-    confirm(
-      `Deactivate ${getRoleLabel(
-        role.role_code
-      )} role for ${userName}?`
-    );
-
-
-  if (!confirmed) {
-    return;
-  }
-
-
-  try {
-
-    const {
-      data,
-      error
-    } =
-      await supabaseClient
-        .rpc(
-          "admin_deactivate_user_role",
-          {
-
-            p_role_id:
-              String(
-                roleId
-              )
-
-          }
+        return text.includes(
+          search
         );
 
-
-    if (error) {
-      throw error;
-    }
-
-
-    if (
-      data &&
-      typeof data ===
-      "object" &&
-      data.success ===
-      false
-    ) {
-
-      throw new Error(
-        data.message ||
-        "Role could not be deactivated."
-      );
-
-    }
-
-
-    await loadAdministrationRoles();
-
-    renderUsers();
-
-
-    showRoleMessage(
-      "Role deactivated successfully.",
-      "success"
-    );
-
-  }
-
-  catch (error) {
-
-    console.error(
-      "Deactivate role error:",
-      error
+      }
     );
 
 
-    alert(
-      error.message ||
-      "Role could not be deactivated."
-    );
-
-  }
-
-}
+    adminRecordCount.textContent =
+      stations.length;
 
 
-/* =========================================================
-   ROLE SCOPE DESCRIPTION
-========================================================= */
-
-function getRoleScopeText(
-  role
-) {
-
-  if (
-    role.station_id
-  ) {
-
-    return (
-      "Station: " +
-      (
-        getStationName(
-          role.station_id
-        ) ||
-        "Assigned Station"
-      )
-    );
-
-  }
+    adminStationList.innerHTML =
+      "";
 
 
-  if (
-    role.division_id
-  ) {
-
-    return (
-      "Division: " +
-      (
-        getDivisionName(
-          role.division_id
-        ) ||
-        "Assigned Division"
-      )
-    );
-
-  }
+    adminStationEmpty.style.display =
+      stations.length
+        ? "none"
+        : "block";
 
 
-  if (
-    role.role_code ===
-    "SYSTEM_ADMIN"
-  ) {
+    stations.forEach(
+      function (station) {
 
-    return "Global Access";
-
-  }
-
-
-  return "Scope Not Available";
-
-}
-
-
-/* =========================================================
-   RENDER USER DIRECTORY
-========================================================= */
-
-function renderUsers() {
-
-  if (
-    !userList
-  ) {
-
-    return;
-  }
-
-
-  const searchValue =
-    userSearch
-      ? userSearch.value
-          .trim()
-          .toLowerCase()
-      : "";
-
-
-  const filteredProfiles =
-    administrationProfiles
-      .filter(
-        function (profile) {
-
-          const searchableText =
-            `
-              ${profile.full_name || ""}
-              ${profile.employee_number || ""}
-              ${profile.phone || ""}
-              ${profile.designation || ""}
-              ${profile.id || ""}
-            `
-              .toLowerCase();
-
-
-          return (
-            searchableText
-              .includes(
-                searchValue
-              )
+        const users =
+          getUniqueStationUsers(
+            station
           );
 
-        }
-      );
-
-
-  userList.innerHTML =
-    "";
-
-
-  if (userCount) {
-
-    userCount.textContent =
-      `${filteredProfiles.length} ${
-        filteredProfiles.length ===
-        1
-          ? "User"
-          : "Users"
-      }`;
-
-  }
-
-
-  if (
-    filteredProfiles.length ===
-    0
-  ) {
-
-    usersEmptyState
-      ?.classList
-      .add(
-        "show"
-      );
-
-    return;
-
-  }
-
-
-  usersEmptyState
-    ?.classList
-    .remove(
-      "show"
-    );
-
-
-  filteredProfiles
-    .forEach(
-      function (profile) {
 
         const roles =
-          administrationRoles
-            .filter(
-              function (role) {
-
-                return (
-                  role.user_id ===
-                  profile.id &&
-                  role.is_active !==
-                  false
-                );
-
-              }
-            );
+          getApplicableRoles(
+            station
+          );
 
 
-        const article =
+        const route =
+          getStationRoute(
+            station
+          );
+
+
+        const card =
           document.createElement(
             "article"
           );
 
 
-        article.className =
+        card.className =
           "station-management-card";
 
 
-        const profileStatus =
-          profile.is_active ===
-          false
-            ? "INACTIVE"
-            : "ACTIVE";
-
-
-        const roleMarkup =
-          roles.length > 0
-
-            ? roles
-                .map(
-                  function (role) {
-
-                    return `
-                      <div
-                        style="
-                          border: 1px solid #d3dde7;
-                          background: #f7f9fb;
-                          padding: 10px 12px;
-                          margin-top: 8px;
-                          display: flex;
-                          align-items: center;
-                          justify-content: space-between;
-                          gap: 12px;
-                          flex-wrap: wrap;
-                        "
-                      >
-
-                        <div>
-
-                          <strong>
-                            ${escapeHtml(
-                              getRoleLabel(
-                                role.role_code
-                              )
-                            )}
-                          </strong>
-
-                          <div
-                            style="
-                              margin-top: 4px;
-                              font-size: 12px;
-                              color: #5c7084;
-                            "
-                          >
-                            ${escapeHtml(
-                              getRoleScopeText(
-                                role
-                              )
-                            )}
-                          </div>
-
-                        </div>
-
-
-                        <button
-                          type="button"
-                          class="remove-rack-btn"
-                          data-deactivate-role="${escapeHtml(
-                            role.id
-                          )}"
-                        >
-                          Deactivate Role
-                        </button>
-
-                      </div>
-                    `;
-
-                  }
-                )
-                .join(
-                  ""
-                )
-
-            : `
-                <div
-                  style="
-                    margin-top: 8px;
-                    padding: 10px 12px;
-                    border: 1px dashed #c9d4df;
-                    color: #65788b;
-                    font-size: 12px;
-                  "
-                >
-                  No active role assigned
-                </div>
-              `;
-
-
-        article.innerHTML = `
+        card.innerHTML = `
 
           <div class="station-card-top">
 
             <div>
 
               <span>
-                RAILWAY USER
+                ${escapeHtml(
+                  station.station_code ||
+                  "NO CODE"
+                )}
               </span>
 
               <h3>
                 ${escapeHtml(
-                  getProfileDisplayName(
-                    profile
-                  )
+                  station.station_name
                 )}
               </h3>
 
             </div>
-
-
-            <span class="station-status-badge">
-              ${escapeHtml(
-                profileStatus
-              )}
-            </span>
 
           </div>
 
@@ -2098,46 +2097,11 @@ function renderUsers() {
             <div>
 
               <span>
-                Employee Number
+                Assigned Users
               </span>
 
               <strong>
-                ${escapeHtml(
-                  profile.employee_number ||
-                  "-"
-                )}
-              </strong>
-
-            </div>
-
-
-            <div>
-
-              <span>
-                Designation
-              </span>
-
-              <strong>
-                ${escapeHtml(
-                  profile.designation ||
-                  "-"
-                )}
-              </strong>
-
-            </div>
-
-
-            <div>
-
-              <span>
-                Phone
-              </span>
-
-              <strong>
-                ${escapeHtml(
-                  profile.phone ||
-                  "-"
-                )}
+                ${users.length}
               </strong>
 
             </div>
@@ -2155,228 +2119,1527 @@ function renderUsers() {
 
             </div>
 
+
+            <div>
+
+              <span>
+                Approval Route
+              </span>
+
+              <strong>
+
+                ${
+                  route
+                    ? escapeHtml(
+                        route.route_name
+                      )
+                    : "Not Configured"
+                }
+
+              </strong>
+
+            </div>
+
           </div>
 
 
-          <div
-            style="
-              padding: 12px 16px 16px;
-              border-top: 1px solid #d8e0e8;
-            "
-          >
+          <div class="station-card-actions">
 
-            <div
-              style="
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 0.8px;
-                color: #42688e;
-              "
+            <button
+              type="button"
+              class="primary-action"
+              data-station="${escapeHtml(
+                station.id
+              )}"
             >
-              ASSIGNED ACCESS
-            </div>
-
-            ${roleMarkup}
+              Manage Station
+            </button>
 
           </div>
 
         `;
 
 
-        userList.appendChild(
-          article
+        adminStationList.appendChild(
+          card
         );
 
       }
     );
 
-}
 
+    adminStationList
+      .querySelectorAll(
+        "[data-station]"
+      )
+      .forEach(
+        function (button) {
 
-/* =========================================================
-   LOAD ALL ADMINISTRATION DATA
-========================================================= */
+          button.addEventListener(
+            "click",
+            function () {
 
-async function loadAdministrationData() {
+              openStation(
+                button.dataset
+                  .station
+              );
 
-  await Promise.all([
+            }
+          );
 
-    loadUserProfiles(),
-
-    loadAdministrationDivisions(),
-
-    loadAdministrationStations(),
-
-    loadAdministrationRoles()
-
-  ]);
-
-
-  populateUserSelect();
-
-  populateDivisionSelect();
-
-  configureScopeOptions();
-
-  renderUsers();
-
-}
-
-
-/* =========================================================
-   ROLE FORM EVENTS
-========================================================= */
-
-roleCode
-  ?.addEventListener(
-    "change",
-    function () {
-
-      configureScopeOptions();
-
-      showRoleMessage(
-        ""
+        }
       );
 
-    }
-  );
+  }
 
 
-roleScopeType
-  ?.addEventListener(
-    "change",
-    function () {
+  /* =======================================================
+     OPEN STATION
+  ======================================================= */
 
-      updateScopeFields();
+  function openStation(
+    stationId
+  ) {
 
-      showRoleMessage(
-        ""
+    const station =
+      adminState.stations.find(
+        function (item) {
+
+          return (
+            item.id ===
+            stationId
+          );
+
+        }
       );
 
-    }
-  );
 
+    if (!station) {
 
-roleDivision
-  ?.addEventListener(
-    "change",
-    function () {
-
-      if (
-        roleScopeType?.value ===
-        "STATION"
-      ) {
-
-        populateStationSelect();
-
-      }
+      return;
 
     }
+
+if (
+  !canViewStation(
+    station
+  )
+) {
+
+  console.warn(
+    "Unauthorized Administration station access blocked:",
+    stationId
   );
 
 
-clearRoleFormButton
-  ?.addEventListener(
-    "click",
-    clearRoleForm
+  alert(
+    "You are not authorized to manage this station."
   );
 
-
-assignRoleButton
-  ?.addEventListener(
-    "click",
-    assignUserRole
-  );
-
-
-userSearch
-  ?.addEventListener(
-    "input",
-    renderUsers
-  );
-
-
-/* =========================================================
-   USER LIST ACTIONS
-========================================================= */
-
-userList
-  ?.addEventListener(
-    "click",
-    function (event) {
-
-      const deactivateButton =
-        event.target.closest(
-          "[data-deactivate-role]"
-        );
-
-
-      if (!deactivateButton) {
-        return;
-      }
-
-
-      deactivateUserRole(
-        deactivateButton.dataset
-          .deactivateRole
-      );
-
-    }
-  );
-
-
-/* =========================================================
-   INITIALIZE ADMINISTRATION
-========================================================= */
-
-async function initializeAdministration() {
 
   if (
-    administrationStarted
+    adminState.selectedDivision
   ) {
+
+    openDivision(
+      adminState
+        .selectedDivision
+        .id
+    );
+
+  }
+
+  else {
+
+    showDivisionLevel();
+
+  }
+
+
+  return;
+
+}
+    adminState.currentLevel =
+      "USERS";
+
+
+    adminState.selectedStation =
+      station;
+
+
+    adminState.selectedRoute =
+      getStationRoute(
+        station
+      );
+
+
+    adminDivisionSection.style.display =
+      "none";
+
+
+    adminStationSection.style.display =
+      "none";
+
+
+    adminUsersSection.style.display =
+      "block";
+
+
+    adminNavigation.style.display =
+      "flex";
+
+
+    adminSearchToolbar.style.display =
+      "none";
+
+
+    adminCurrentSelection.textContent =
+      `${station.station_name} (${station.station_code || "—"})`;
+
+
+    adminPageTitle.textContent =
+      `${station.station_name} Administration`;
+
+
+    adminPageDescription.textContent =
+      "Manage station users, access roles and approval workflow assignments."
+
+
+    renderStationAdministration();
+
+  }
+
+
+  /* =======================================================
+     USER DROPDOWN
+  ======================================================= */
+
+  function populateUserDropdown() {
+
+    adminAssignUser.innerHTML =
+      `
+        <option value="">
+          Select User
+        </option>
+      `;
+
+
+    adminState.profiles.forEach(
+      function (profile) {
+
+        const option =
+          document.createElement(
+            "option"
+          );
+
+
+        option.value =
+          profile.id;
+
+
+        option.textContent =
+          `${
+            profile.full_name ||
+            "Unnamed User"
+          }${
+            profile.designation
+              ? ` — ${profile.designation}`
+              : ""
+          }`;
+
+
+        adminAssignUser.appendChild(
+          option
+        );
+
+      }
+    );
+
+  }
+
+
+  /* =======================================================
+     REVIEW OFFICER DROPDOWN
+  ======================================================= */
+
+  function populateReviewOfficerDropdown() {
+
+    if (!adminAddReviewOfficerUser) {
+
+      return;
+
+    }
+
+
+    adminAddReviewOfficerUser.innerHTML =
+      `
+        <option value="">
+          Select Review Officer
+        </option>
+      `;
+
+
+    const officers =
+      getEligibleReviewOfficers();
+
+
+    officers.forEach(
+      function (profile) {
+
+        const option =
+          document.createElement(
+            "option"
+          );
+
+
+        option.value =
+          profile.id;
+
+
+        option.textContent =
+          `${
+            profile.full_name ||
+            "User"
+          }${
+            profile.designation
+              ? ` — ${profile.designation}`
+              : ""
+          }`;
+
+
+        adminAddReviewOfficerUser.appendChild(
+          option
+        );
+
+      }
+    );
+
+  }
+
+  /* =======================================================
+   APPLY ADMINISTRATION UI PERMISSIONS
+======================================================= */
+
+function applyAdministrationUiPermissions() {
+
+  const station =
+    adminState.selectedStation;
+
+
+  if (!station) {
 
     return;
 
   }
 
 
-  administrationStarted =
-    true;
+  const isAdmin =
+    adminState.isSystemAdmin;
 
 
-  showRoleMessage(
-    "Loading administration data...",
-    ""
+  const canManageAssignments =
+    canManageStationAssignments(
+      station
+    );
+
+
+const route =
+  getStationRoute(
+    station
   );
+
+
+const canManageRoute =
+  Boolean(
+    route &&
+    canManageApprovalRoute(
+      station
+    )
+  );
+
+  if (
+  adminAddReviewBox
+) {
+
+  adminAddReviewBox.hidden =
+    !canManageRoute;
+
+}
+
+
+if (
+  !canManageRoute &&
+  adminAddReviewMessage
+) {
+
+  adminAddReviewMessage.textContent =
+    "";
+
+}
+
+
+  /* =====================================================
+     ROLE ASSIGNMENT FORM
+  ===================================================== */
+
+  if (
+    adminAssignRole
+  ) {
+
+    const allowedOfficerRoles =
+      new Set([
+        "STATION_USER",
+        "EMPLOYEE",
+        "VIEWER"
+      ]);
+
+
+    Array
+      .from(
+        adminAssignRole.options
+      )
+      .forEach(
+        function (option) {
+
+          if (
+            !option.value
+          ) {
+
+            option.hidden =
+              false;
+
+            option.disabled =
+              false;
+
+            return;
+
+          }
+
+
+          if (
+            isAdmin
+          ) {
+
+            option.hidden =
+              false;
+
+            option.disabled =
+              false;
+
+            return;
+
+          }
+
+
+          const allowed =
+            allowedOfficerRoles.has(
+              option.value
+            );
+
+
+          option.hidden =
+            !allowed;
+
+          option.disabled =
+            !allowed;
+
+        }
+      );
+
+
+    /*
+       If current selected value became restricted,
+       reset dropdown.
+    */
+
+    if (
+      !isAdmin &&
+      adminAssignRole.value &&
+      !allowedOfficerRoles.has(
+        adminAssignRole.value
+      )
+    ) {
+
+      adminAssignRole.value =
+        "";
+
+    }
+
+  }
+
+
+  /* =====================================================
+     SCOPE
+
+     Officers can assign only THIS STATION.
+     Division-wide assignment remains admin-only.
+  ===================================================== */
+
+  if (
+    adminAssignScope
+  ) {
+
+    Array
+      .from(
+        adminAssignScope.options
+      )
+      .forEach(
+        function (option) {
+
+          if (
+            isAdmin
+          ) {
+
+            option.hidden =
+              false;
+
+            option.disabled =
+              false;
+
+            return;
+
+          }
+
+
+          const allowed =
+            option.value ===
+            "STATION";
+
+
+          option.hidden =
+            !allowed;
+
+          option.disabled =
+            !allowed;
+
+        }
+      );
+
+
+    if (
+      !isAdmin
+    ) {
+
+      adminAssignScope.value =
+        "STATION";
+
+    }
+
+  }
+
+
+  if (
+    adminAssignUser
+  ) {
+
+    adminAssignUser.disabled =
+      !canManageAssignments;
+
+  }
+
+
+  if (
+    adminAssignRole
+  ) {
+
+    adminAssignRole.disabled =
+      !canManageAssignments;
+
+  }
+
+
+  if (
+    adminAssignScope
+  ) {
+
+    adminAssignScope.disabled =
+      !canManageAssignments;
+
+  }
+
+
+  if (
+    adminAssignRoleButton
+  ) {
+
+    adminAssignRoleButton.disabled =
+      !canManageAssignments;
+
+  }
+
+
+  /* =====================================================
+     REVIEW OFFICER CONTROLS
+  ===================================================== */
+
+  if (
+    adminAddReviewOfficerUser
+  ) {
+
+    adminAddReviewOfficerUser.disabled =
+      !canManageRoute;
+
+  }
+
+
+  if (
+    adminAddReviewOfficerButton
+  ) {
+
+    adminAddReviewOfficerButton.disabled =
+      !canManageRoute;
+
+  }
+
+}
+
+
+  /* =======================================================
+     STATION ADMINISTRATION
+  ======================================================= */
+
+  function renderStationAdministration() {
+
+    const station =
+      adminState.selectedStation;
+
+
+    if (!station) {
+
+      return;
+
+    }
+if (
+  !canViewStation(
+    station
+  )
+) {
+
+  adminUsersSection.style.display =
+    "none";
+
+
+  setAdminStatus(
+    "● Access Denied",
+    true
+  );
+
+
+  return;
+
+}
+
+    const roles =
+      getApplicableRoles(
+        station
+      );
+
+
+    const users =
+      getUniqueStationUsers(
+        station
+      );
+
+
+    adminStationName.textContent =
+      station.station_name;
+
+
+    adminStationMeta.textContent =
+      `${station.station_code || "—"} • ${
+        adminState
+          .selectedDivision
+          ?.division_name ||
+        station.division ||
+        "Division"
+      }`;
+
+
+    adminAssignedUserCount.textContent =
+      users.length;
+
+
+    adminStationCode.textContent =
+      station.station_code ||
+      "—";
+
+
+    adminStationDivision.textContent =
+      adminState
+        .selectedDivision
+        ?.division_name ||
+      station.division ||
+      "—";
+
+
+    adminActiveUsers.textContent =
+      users.length;
+
+
+    adminActiveRoles.textContent =
+      roles.length;
+
+
+    populateUserDropdown();
+
+populateReviewOfficerDropdown();
+
+renderApprovalRoute();
+
+renderAssignedUsers();
+
+applyAdministrationUiPermissions();
+
+  }
+
+
+  /* =======================================================
+     ASSIGN ROLE
+  ======================================================= */
+
+  async function assignRole() {
+
+  const station =
+    adminState.selectedStation;
+
+  const userId =
+    adminAssignUser?.value || "";
+
+  const roleCode =
+    adminAssignRole?.value || "";
+
+  const scope =
+    adminAssignScope?.value || "STATION";
+
+
+  if (
+    !station ||
+    !userId ||
+    !roleCode
+  ) {
+
+    showMessage(
+      adminAssignmentMessage,
+      "Please select user and role."
+    );
+
+    return;
+
+  }
+
+
+  if (
+    !canAssignRole(
+      roleCode,
+      scope,
+      station
+    )
+  ) {
+
+    showMessage(
+      adminAssignmentMessage,
+      "You do not have permission to assign this role or scope."
+    );
+
+    return;
+
+  }
+
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    showMessage(
+      adminAssignmentMessage,
+      "Supabase connection unavailable."
+    );
+
+    return;
+
+  }
+
+
+  const divisionId =
+    station.division_id ||
+    adminState
+      .selectedDivision
+      ?.id ||
+    null;
+
+
+  const stationId =
+    scope === "STATION"
+      ? station.id
+      : null;
 
 
   try {
 
-    const accessReady =
-      await waitForCtrAccess();
+    adminAssignRoleButton.disabled =
+      true;
 
 
-    if (!accessReady) {
+    showMessage(
+      adminAssignmentMessage,
+      "Saving..."
+    );
 
-      throw new Error(
-        "User permission information could not be loaded."
+
+    const {
+      data,
+      error
+    } =
+      await client.rpc(
+        "manage_assign_user_role",
+        {
+          p_user_id:
+            userId,
+
+          p_role_code:
+            roleCode,
+
+          p_station_id:
+            stationId,
+
+          p_division_id:
+            scope === "DIVISION"
+              ? divisionId
+              : null
+        }
       );
+
+
+    if (error) {
+
+      throw error;
 
     }
 
 
     if (
-      !isCurrentUserSystemAdmin()
+      data &&
+      data.success === false
     ) {
 
-      alert(
-        "System Admin permission is required to open Administration."
+      throw new Error(
+        data.message ||
+        "Role could not be assigned."
+      );
+
+    }
+
+
+    await refreshAdministrationData();
+
+
+    showMessage(
+      adminAssignmentMessage,
+      "Role assigned successfully.",
+      true
+    );
+
+
+    adminAssignRole.value =
+      "";
+
+
+    renderStationAdministration();
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Assign role error:",
+      error
+    );
+
+
+    showMessage(
+      adminAssignmentMessage,
+      error?.message ||
+      "Role could not be assigned."
+    );
+
+  }
+
+  finally {
+
+    if (
+      adminAssignRoleButton
+    ) {
+
+      adminAssignRoleButton.disabled =
+        false;
+
+    }
+
+  }
+
+}
+
+
+  /* =======================================================
+     ADD REVIEW OFFICER
+  ======================================================= */
+
+ async function addReviewOfficer() {
+
+  const station =
+    adminState.selectedStation;
+
+
+  if (
+    !station ||
+    !canManageApprovalRoute(
+      station
+    )
+  ) {
+
+    showMessage(
+      adminAddReviewMessage,
+      "You do not have permission to change this approval route."
+    );
+
+    return;
+
+  }
+
+
+  const route =
+    getStationRoute(
+      station
+    );
+
+
+  if (!route) {
+
+    showMessage(
+      adminAddReviewMessage,
+      "Approval route is not configured."
+    );
+
+    return;
+
+  }
+
+
+  const userId =
+    adminAddReviewOfficerUser
+      ?.value ||
+    "";
+
+
+  if (!userId) {
+
+    showMessage(
+      adminAddReviewMessage,
+      "Please select a Review Officer."
+    );
+
+    return;
+
+  }
+
+
+  const activeSteps =
+    getRouteSteps(
+      route.id
+    );
+
+
+  // Slot 1 belongs to the first reviewing officer. Keep one slot for final approval.
+  if (activeSteps.filter(x=>!["PREPARER","FINAL_APPROVAL"].includes(x.step_type)).length>=4) {
+    showMessage(adminAddReviewMessage,"The installed signer supports four reviewers and one final approver. Update the signer layout before adding a fifth reviewer.");
+    return;
+  }
+
+  const alreadyExists =
+    activeSteps.some(
+      function (step) {
+
+        return (
+          step.step_type !==
+            "FINAL_APPROVAL" &&
+          step.assigned_user_id ===
+            userId
+        );
+
+      }
+    );
+
+
+  if (alreadyExists) {
+
+    showMessage(
+      adminAddReviewMessage,
+      "This Review Officer is already present in the approval chain."
+    );
+
+    return;
+
+  }
+
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    showMessage(
+      adminAddReviewMessage,
+      "Supabase connection unavailable."
+    );
+
+    return;
+
+  }
+
+
+  try {
+
+    if (
+      adminAddReviewOfficerButton
+    ) {
+
+      adminAddReviewOfficerButton.disabled =
+        true;
+
+    }
+
+
+    showMessage(
+      adminAddReviewMessage,
+      "Adding Review Officer..."
+    );
+
+
+    const {
+      data,
+      error
+    } =
+      await client.rpc(
+        "manage_add_review_officer",
+        {
+
+          p_route_id:
+            route.id,
+
+          p_user_id:
+            userId
+
+        }
       );
 
 
-      window.location.replace(
-        "index.html"
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    if (
+      !data ||
+      data.success !== true
+    ) {
+
+      throw new Error(
+        data?.message ||
+        "Review Officer could not be added."
       );
+
+    }
+
+
+    await refreshAdministrationData();
+
+
+    adminState.selectedRoute =
+      getStationRoute(
+        adminState.selectedStation
+      );
+
+
+    if (
+      adminAddReviewOfficerUser
+    ) {
+
+      adminAddReviewOfficerUser.value =
+        "";
+
+    }
+
+
+    showMessage(
+      adminAddReviewMessage,
+      "Review Officer added successfully.",
+      true
+    );
+
+
+    renderApprovalRoute();
+
+    populateReviewOfficerDropdown();
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Add Review Officer error:",
+      error
+    );
+
+
+    showMessage(
+      adminAddReviewMessage,
+      error?.message ||
+      "Review Officer could not be added."
+    );
+
+  }
+
+  finally {
+
+    if (
+      adminAddReviewOfficerButton
+    ) {
+
+      adminAddReviewOfficerButton.disabled =
+        !canManageApprovalRoute(
+          adminState.selectedStation
+        );
+
+    }
+
+  }
+
+}
+
+
+  /* =======================================================
+     DEACTIVATE USER ROLE
+  ======================================================= */
+
+  function assignmentId(role) {
+    const raw = role?.role_id ?? role?.user_role_id ?? role?.id;
+    if (typeof raw === "number" && Number.isSafeInteger(raw)) return String(raw);
+    return typeof raw === "string" ? raw.trim() : "";
+  }
+
+  let removingRole = false;
+  async function deactivateRole(button) {
+    if (removingRole) return;
+    const station = adminState.selectedStation;
+    const d = button.dataset;
+    const id = d.assignmentId;
+    const matches = station && id ? getApplicableRoles(station).filter(r =>
+      assignmentId(r) === id && String(r.user_id) === d.removeUser &&
+      r.role_code === d.removeRole && String(r.station_id ?? "") === d.removeStation &&
+      String(r.division_id ?? "") === d.removeDivision) : [];
+    if (matches.length !== 1 || adminState.roles.filter(r=>assignmentId(r)===id).length !== 1 ||
+        !canDeactivateRoleAssignment(matches[0],station)) {
+      alert("Cannot verify this role assignment. Refresh Administration and check the assignment ID.");
+      return;
+    }
+    const role = matches[0];
+    const who = getProfile(role.user_id)?.full_name || role.user_id;
+    const scope = role.station_id ? station.station_name || station.id : "Entire division " + (adminState.selectedDivision?.division_name || role.division_id);
+    if (!window.confirm("Deactivate " + getRoleLabel(role.role_code) + " for " + who + "?\n" + scope)) return;
+    removingRole = true;
+    button.disabled = true;
+    try {
+      const client = await waitForSupabaseClient();
+      if (!client || adminState.selectedStation?.id !== station.id) throw Error("Reload this station before trying again.");
+      const {data,error} = await client.rpc("manage_deactivate_user_role", {p_role_id:id});
+      if (error) throw error;
+      if (data === false || data?.success === false) throw Error(data?.message || "Role could not be deactivated.");
+      await refreshAdministrationData();
+      renderStationAdministration();
+      if (adminState.roles.some(r=>assignmentId(r)===id && r.is_active===true))
+        alert("The role still appears active. Refresh Administration before retrying.");
+    } catch(error) {
+      alert(error?.message || "Unable to confirm the change. Refresh Administration.");
+    } finally {
+      removingRole=false;
+      button.disabled=false;
+    }
+  }
+
+  /* =======================================================
+     ASSIGNED USERS
+  ======================================================= */
+
+  function renderAssignedUsers() {
+
+    const station =
+      adminState.selectedStation;
+
+
+    const assignments =
+      getApplicableRoles(
+        station
+      );
+
+
+    const userIds =
+      getUniqueStationUsers(
+        station
+      );
+
+
+    adminUserList.innerHTML =
+      "";
+
+
+    adminUserEmpty.style.display =
+      userIds.length
+        ? "none"
+        : "block";
+
+
+    userIds.forEach(
+      function (userId) {
+
+        const profile =
+          getProfile(
+            userId
+          );
+
+
+        const userRoles =
+          assignments.filter(
+            function (role) {
+
+              return (
+                role.user_id ===
+                userId
+              );
+
+            }
+          );
+
+
+        const rolesHtml =
+          userRoles
+            .map(
+              function (role) {
+
+                const scope =
+                  role.station_id
+                    ? "Station"
+                    : "Division";
+
+
+                return `
+
+                  <div class="admin-role-row">
+
+                    <span class="station-status-badge">
+
+                      ${escapeHtml(
+                        getRoleLabel(
+                          role.role_code
+                        )
+                      )}
+                      ·
+                      ${scope}
+
+                    </span>
+
+
+                    ${
+  canDeactivateRoleAssignment(
+    role,
+    station
+  )
+
+    ? `
+
+      <button
+        type="button"
+        class="admin-remove-role"
+
+        data-assignment-id="${escapeHtml(assignmentId(role))}"
+        data-remove-user="${escapeHtml(
+          userId
+        )}"
+
+        data-remove-role="${escapeHtml(
+          role.role_code
+        )}"
+
+        data-remove-station="${escapeHtml(
+          role.station_id ||
+          ""
+        )}"
+
+        data-remove-division="${escapeHtml(
+          role.division_id ||
+          ""
+        )}"
+      >
+        Deactivate
+      </button>
+
+    `
+
+    : `
+
+      <span class="station-status-badge">
+        READ ONLY
+      </span>
+
+    `
+}
+
+                  </div>
+
+                `;
+
+              }
+            )
+            .join("");
+
+
+        const card =
+          document.createElement(
+            "article"
+          );
+
+
+        card.className =
+          "station-management-card";
+
+
+        card.innerHTML = `
+
+          <div class="station-card-top">
+
+            <div>
+
+              <span>
+                ASSIGNED USER
+              </span>
+
+              <h3>
+                ${escapeHtml(
+                  officerLabel(profile, userId)
+                )}
+              </h3>
+
+            </div>
+
+          </div>
+
+
+          <div class="station-card-details">
+
+            <div>
+
+              <span>
+                Designation
+              </span>
+
+              <strong>
+                ${escapeHtml(
+                  profile?.designation ||
+                  "Not recorded"
+                )}
+              </strong>
+
+            </div>
+
+          </div>
+
+
+          <div class="admin-role-list">
+
+            ${rolesHtml}
+
+          </div>
+
+        `;
+
+
+        adminUserList.appendChild(
+          card
+        );
+
+      }
+    );
+
+
+    adminUserList
+      .querySelectorAll(
+        "[data-remove-role]"
+      )
+      .forEach(
+        function (button) {
+
+          button.addEventListener(
+            "click",
+            async function () {
+
+              await deactivateRole(button);
+            }
+          );
+
+        }
+      );
+
+  }
+
+
+  /* =======================================================
+     ELIGIBLE OFFICERS FOR EXISTING ROUTE STEP
+  ======================================================= */
+
+  function getEligibleUsersForStep(
+    step
+  ) {
+
+    const station =
+      adminState.selectedStation;
+
+
+    const divisionId =
+      station?.division_id;
+
+
+    const requiredRoles =
+      step.step_type ===
+        "FINAL_APPROVAL"
+
+        ? [
+            "FINAL_SIGNATORY"
+          ]
+
+        : [
+            "REVIEW_OFFICER",
+            "APPROVING_OFFICER"
+          ];
+
+
+    const ids =
+      new Set();
+
+
+    adminState.roles.forEach(
+      function (role) {
+
+        if (
+          role.is_active !==
+          true
+        ) {
+
+          return;
+
+        }
+
+
+        if (
+          !requiredRoles.includes(
+            role.role_code
+          )
+        ) {
+
+          return;
+
+        }
+
+
+        if (
+          role.station_id ===
+          station.id
+        ) {
+
+          ids.add(
+            role.user_id
+          );
+
+          return;
+
+        }
+
+
+        if (
+          !role.station_id &&
+          role.division_id ===
+            divisionId
+        ) {
+
+          ids.add(
+            role.user_id
+          );
+
+        }
+
+      }
+    );
+
+
+    return adminState.profiles.filter(
+      function (profile) {
+
+        return ids.has(
+          profile.id
+        );
+
+      }
+    );
+
+  }
+
+
+  /* =======================================================
+     RENDER APPROVAL ROUTE
+  ======================================================= */
+
+  function renderApprovalRoute() {
+
+    const route =
+      getStationRoute(
+        adminState.selectedStation
+      );
+
+
+    adminState.selectedRoute =
+      route;
+
+
+    adminApprovalSteps.innerHTML =
+      "";
+
+
+    if (!route) {
+
+      adminApprovalRouteInfo.innerHTML = `
+
+        <strong>
+          Approval route not configured
+        </strong>
+
+        <p>
+          No active station or division approval route exists.
+        </p>
+
+      `;
+
+
+      if (
+        adminAddReviewOfficerButton
+      ) {
+
+        adminAddReviewOfficerButton.disabled =
+          true;
+
+      }
 
 
       return;
@@ -2384,65 +3647,895 @@ async function initializeAdministration() {
     }
 
 
-    await loadAdministrationData();
+    if (
+      adminAddReviewOfficerButton
+    ) {
+
+      adminAddReviewOfficerButton.disabled =
+        false;
+
+    }
 
 
-    showRoleMessage(
-      ""
-    );
+    adminApprovalRouteInfo.innerHTML = `
+
+      <div>
+
+        <strong>
+          ${escapeHtml(
+            route.route_name
+          )}
+        </strong>
+
+        <span>
+
+          ${
+            route.scope_type ===
+              "STATION"
+              ? "Station Route"
+              : "Division Route"
+          }
+
+        </span>
+
+      </div>
+
+    `;
 
 
-    console.log(
-      "CTR Administration loaded:",
-      {
-        profiles:
-          administrationProfiles.length,
+    const steps =
+      getRouteSteps(
+        route.id
+      );
 
-        divisions:
-          administrationDivisions.length,
 
-        stations:
-          administrationStations.length,
+    /*
+       Review numbering only.
 
-        activeRoles:
-          administrationRoles.length
+       Final Approval does not count as Review Officer.
+    */
+
+    let reviewNumber =
+      0;
+
+
+    steps.forEach(
+      function (step) {
+
+        const finalApproval =
+          step.step_type ===
+          "FINAL_APPROVAL";
+
+          const canEditStep =
+  finalApproval
+    ? canChangeFinalApprover(
+        adminState.selectedStation
+      )
+    : canManageApprovalRoute(
+        adminState.selectedStation
+      );
+
+
+        if (!finalApproval) {
+
+          reviewNumber++;
+
+        }
+
+
+        const currentProfile =
+          getProfile(
+            step.assigned_user_id
+          );
+
+
+        const currentLabel = officerLabel(currentProfile, step.assigned_user_id);
+        const eligibleUsers =
+          getEligibleUsersForStep(
+            step
+          );
+
+
+        const options =
+          eligibleUsers
+            .map(
+              function (profile) {
+
+                const selected =
+                  profile.id ===
+                  step.assigned_user_id
+                    ? "selected"
+                    : "";
+
+
+                return `
+
+                  <option
+                    value="${escapeHtml(
+                      profile.id
+                    )}"
+                    ${selected}
+                  >
+
+                    ${escapeHtml(
+                      officerLabel(profile, profile.id)
+                    )}
+
+                    ${
+                      profile.designation
+                        ? ` — ${escapeHtml(
+                            profile.designation
+                          )}`
+                        : ""
+                    }
+
+                  </option>
+
+                `;
+
+              }
+            )
+            .join("");
+
+
+        const row =
+          document.createElement(
+            "div"
+          );
+
+
+        row.className =
+          "admin-route-step";
+
+
+        row.innerHTML = `
+
+          <div class="admin-route-order">
+            ${step.step_order}
+          </div>
+
+
+          <div class="admin-route-step-info">
+
+            <span>
+
+              ${
+                finalApproval
+                  ? "FINAL APPROVAL"
+                  : `REVIEW OFFICER ${reviewNumber}`
+              }
+
+            </span>
+
+
+            <strong>
+
+              ${
+                finalApproval
+                  ? "Final Approval"
+                  : `Review Officer ${reviewNumber}`
+              }
+
+            </strong>
+
+
+            <small>
+
+              Current:
+
+              ${escapeHtml(
+                currentLabel
+              )}
+
+            </small>
+
+          </div>
+
+
+        ${
+  canEditStep
+
+    ? `
+
+      <div class="admin-route-user">
+
+        <select
+          data-route-user="${escapeHtml(
+            step.id
+          )}"
+        >
+
+          <option value="">
+            Select Officer
+          </option>
+
+          ${step.assigned_user_id && !eligibleUsers.some(u=>u.id===step.assigned_user_id)
+             ? '<option selected disabled value="">'+escapeHtml(currentLabel)+' (current)</option>' : ''}
+          ${options}
+
+        </select>
+
+      </div>
+
+    `
+
+    : `
+
+      <div class="admin-route-user">
+
+        <strong>
+          ${escapeHtml(
+            currentLabel
+          )}
+        </strong>
+
+        <small>
+          Read Only
+        </small>
+
+      </div>
+
+    `
+}
+
+
+ ${
+  canEditStep
+
+    ? `
+
+      <div class="admin-route-actions">
+
+        <button
+          type="button"
+          class="primary-action"
+          data-save-route-step="${escapeHtml(
+            step.id
+          )}"
+        >
+          Save Officer
+        </button>
+
+
+        ${
+          !finalApproval
+
+            ? `
+
+                <button
+                  type="button"
+                  class="admin-remove-route-step"
+                  data-remove-route-step="${escapeHtml(
+                    step.id
+                  )}"
+                >
+                  Remove
+                </button>
+
+              `
+
+            : ""
+        }
+
+      </div>
+
+    `
+
+    : `
+
+      <div class="admin-route-actions">
+
+        <span class="station-status-badge">
+          ${
+            finalApproval
+              ? "SYSTEM ADMIN CONTROLLED"
+              : "VIEW ONLY"
+          }
+        </span>
+
+      </div>
+
+    `
+}
+
+        `;
+
+
+        adminApprovalSteps.appendChild(
+          row
+        );
+
       }
     );
+
+
+    /* SAVE OFFICER */
+
+    adminApprovalSteps
+      .querySelectorAll(
+        "[data-save-route-step]"
+      )
+      .forEach(
+        function (button) {
+
+          button.addEventListener(
+            "click",
+            async function () {
+
+              const stepId =
+                button.dataset
+                  .saveRouteStep;
+
+
+              const select =
+                adminApprovalSteps
+                  .querySelector(
+                    `[data-route-user="${stepId}"]`
+                  );
+
+
+              await saveRouteOfficer(
+                stepId,
+                select?.value
+              );
+
+            }
+          );
+
+        }
+      );
+
+
+    /* REMOVE REVIEW STAGE */
+
+    adminApprovalSteps
+      .querySelectorAll(
+        "[data-remove-route-step]"
+      )
+      .forEach(
+        function (button) {
+
+          button.addEventListener(
+            "click",
+            async function () {
+
+              if (
+                !window.confirm(
+                  "Remove this Review Officer from the approval chain?"
+                )
+              ) {
+
+                return;
+
+              }
+
+
+              await removeReviewStep(
+                button.dataset
+                  .removeRouteStep
+              );
+
+            }
+          );
+
+        }
+      );
+
+  }
+
+
+  /* =======================================================
+     SAVE ROUTE OFFICER
+  ======================================================= */
+
+  
+async function saveRouteOfficer(
+  stepId,
+  userId
+) {
+
+  if (!userId) {
+
+    showMessage(
+      adminRouteMessage,
+      "Please select an officer."
+    );
+
+    return;
+
+  }
+
+
+  const step =
+    adminState
+      .approvalSteps
+      .find(
+        function (item) {
+
+          return (
+            item.id ===
+            stepId
+          );
+
+        }
+      );
+
+
+  if (!step) {
+
+    showMessage(
+      adminRouteMessage,
+      "Approval route step was not found."
+    );
+
+    return;
+
+  }
+
+
+  const station =
+    adminState.selectedStation;
+
+
+  const finalApproval =
+    step.step_type ===
+    "FINAL_APPROVAL";
+
+
+  const allowed =
+    finalApproval
+
+      ? canChangeFinalApprover(
+          station
+        )
+
+      : canManageApprovalRoute(
+          station
+        );
+
+
+  if (
+    !station ||
+    !allowed
+  ) {
+
+    showMessage(
+      adminRouteMessage,
+
+      finalApproval
+
+        ? "Only the System Administrator can change the Final Approval officer."
+
+        : "You do not have permission to change this approval officer."
+    );
+
+    return;
+
+  }
+
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    showMessage(
+      adminRouteMessage,
+      "Supabase connection unavailable."
+    );
+
+    return;
+
+  }
+
+
+  try {
+
+    showMessage(
+      adminRouteMessage,
+      "Saving..."
+    );
+
+
+    const {
+      data,
+      error
+    } =
+      await client.rpc(
+        "manage_update_route_officer",
+        {
+
+          p_step_id:
+            stepId,
+
+          p_user_id:
+            userId
+
+        }
+      );
+
+
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    if (
+      !data ||
+      data.success !== true
+    ) {
+
+      throw new Error(
+        data?.message ||
+        "Officer could not be updated."
+      );
+
+    }
+
+
+    await refreshAdministrationData();
+
+
+    showMessage(
+      adminRouteMessage,
+      "Approval officer updated successfully.",
+      true
+    );
+
+
+    renderApprovalRoute();
+
+    populateReviewOfficerDropdown();
 
   }
 
   catch (error) {
 
     console.error(
-      "Administration initialization error:",
+      "Update route officer error:",
       error
     );
 
 
-    showRoleMessage(
-      error.message ||
-      "Administration data could not be loaded.",
-      "error"
+    showMessage(
+      adminRouteMessage,
+      error?.message ||
+      "Officer could not be updated."
+    );
+
+  }
+
+}
+
+
+/* =======================================================
+   REMOVE REVIEW STEP
+======================================================= */
+
+async function removeReviewStep(
+  stepId
+) {
+
+  const step =
+    adminState
+      .approvalSteps
+      .find(
+        function (item) {
+
+          return (
+            item.id ===
+            stepId
+          );
+
+        }
+      );
+
+
+  if (
+    !step ||
+    step.step_type ===
+      "FINAL_APPROVAL"
+  ) {
+
+    return;
+
+  }
+
+
+  const station =
+    adminState.selectedStation;
+
+
+  if (
+    !station ||
+    !canManageApprovalRoute(
+      station
+    )
+  ) {
+
+    showMessage(
+      adminRouteMessage,
+      "You do not have permission to remove this review stage."
+    );
+
+    return;
+
+  }
+
+
+  const client =
+    await waitForSupabaseClient();
+
+
+  if (!client) {
+
+    showMessage(
+      adminRouteMessage,
+      "Supabase connection unavailable."
+    );
+
+    return;
+
+  }
+
+
+  try {
+
+    showMessage(
+      adminRouteMessage,
+      "Removing Review Officer..."
     );
 
 
-    if (userList) {
+    const {
+      data,
+      error
+    } =
+      await client.rpc(
+        "manage_remove_review_step",
+        {
 
-      userList.innerHTML = `
-        <div class="stations-empty-state show">
+          p_step_id:
+            stepId
+
+        }
+      );
+
+
+    if (error) {
+
+      throw error;
+
+    }
+
+
+    if (
+      !data ||
+      data.success !== true
+    ) {
+
+      throw new Error(
+        data?.message ||
+        "Review Officer could not be removed."
+      );
+
+    }
+
+
+    await refreshAdministrationData();
+
+
+    showMessage(
+      adminRouteMessage,
+      "Review Officer removed.",
+      true
+    );
+
+
+    renderApprovalRoute();
+
+    populateReviewOfficerDropdown();
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Remove review step error:",
+      error
+    );
+
+
+    showMessage(
+      adminRouteMessage,
+      error?.message ||
+      "Review Officer could not be removed."
+    );
+
+  }
+
+}
+
+  /* =======================================================
+     BACK
+  ======================================================= */
+
+  function handleBack() {
+
+    if (
+      adminState.currentLevel ===
+      "USERS"
+    ) {
+
+      adminState.currentLevel =
+        "STATIONS";
+
+
+      adminState.selectedStation =
+        null;
+
+
+      adminUsersSection.style.display =
+        "none";
+
+
+      adminStationSection.style.display =
+        "block";
+
+
+      adminSearchToolbar.style.display =
+        "flex";
+
+
+      adminSearch.value =
+        "";
+
+
+      renderStations();
+
+
+      return;
+
+    }
+
+
+    if (
+      adminState.currentLevel ===
+      "STATIONS"
+    ) {
+
+      showDivisionLevel();
+
+    }
+
+  }
+
+
+  /* =======================================================
+     EVENTS
+  ======================================================= */
+
+  adminSearch
+    ?.addEventListener(
+      "input",
+      function () {
+
+        if (
+          adminState.currentLevel ===
+          "DIVISIONS"
+        ) {
+
+          renderDivisions();
+
+        }
+
+        else if (
+          adminState.currentLevel ===
+          "STATIONS"
+        ) {
+
+          renderStations();
+
+        }
+
+      }
+    );
+
+
+  adminBackButton
+    ?.addEventListener(
+      "click",
+      handleBack
+    );
+
+
+  adminAssignRoleButton
+    ?.addEventListener(
+      "click",
+      assignRole
+    );
+
+
+  adminAddReviewOfficerButton
+    ?.addEventListener(
+      "click",
+      addReviewOfficer
+    );
+
+
+  /* =======================================================
+     INIT
+  ======================================================= */
+
+async function initialiseAdministration() {
+
+  try {
+
+    setAdminStatus(
+      "● Checking Access"
+    );
+
+
+    await verifyAdministrationAccess();
+
+
+    setAdminStatus(
+      "● Loading"
+    );
+
+
+    await loadAdministrationData();
+
+
+    setAdminStatus(
+      adminState.isSystemAdmin
+        ? "● System Administrator"
+        : "● Officer Management Access"
+    );
+
+
+    showDivisionLevel();
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Administration error:",
+      error
+    );
+
+
+    setAdminStatus(
+      "● Access Denied",
+      true
+    );
+
+
+    if (
+      adminDivisionList
+    ) {
+
+      adminDivisionList.innerHTML = `
+
+        <section class="stations-empty-state">
 
           <strong>
-            Administration could not be loaded
+            Administration unavailable
           </strong>
 
           <p>
             ${escapeHtml(
-              error.message ||
-              "Database error."
+              error?.message ||
+              "Administration could not be loaded."
             )}
           </p>
 
-        </div>
+        </section>
+
       `;
 
     }
@@ -2452,8 +4545,26 @@ async function initializeAdministration() {
 }
 
 
-/* =========================================================
-   START
-========================================================= */
+  if (
+    document.readyState ===
+    "loading"
+  ) {
 
-initializeAdministration();
+    document.addEventListener(
+      "DOMContentLoaded",
+      initialiseAdministration,
+      {
+        once: true
+      }
+    );
+
+  }
+
+  else {
+
+    initialiseAdministration();
+
+  }
+
+
+})();

@@ -1,13 +1,6 @@
 /* =========================================================
    CTR MANAGEMENT SYSTEM
-   APPROVED CTR READ-ONLY VIEW
-
-   PURPOSE
-   ---------------------------------------------------------
-   - Load one approved CTR version from ctr_versions.
-   - Read the immutable ctr_snapshot.
-   - Never load the live ctr_drafts record.
-   - Never allow editing from this page.
+   APPROVED CTR - READ ONLY ENGINEERING VIEW
 ========================================================= */
 
 (() => {
@@ -15,116 +8,212 @@
   "use strict";
 
 
-  /* =======================================================
-     STATE
-  ======================================================= */
-
-  const approvedViewState = {
-
-    started: false,
-
+  const state = {
     stationId: null,
-
     versionId: null,
-
     versionNumber: null,
-
-    versionRecord: null,
-
-    stationRecord: null,
-
-    snapshot: null
-
+    version: null,
+    station: null,
+    snapshot: null,
+    started: false
   };
 
 
-  /* =======================================================
-     DOM
-  ======================================================= */
+  const el = (id) =>
+    document.getElementById(id);
 
-  const approvedViewTitle =
-    document.getElementById(
-      "approvedViewTitle"
+
+  const ui = {
+    title: el("approvedViewTitle"),
+    heroStatus: el("approvedViewHeroStatus"),
+    status: el("approvedViewStatus"),
+
+    station: el("approvedViewStation"),
+    stationCode: el("approvedViewStationCode"),
+    version: el("approvedViewVersion"),
+    recordStatus: el("approvedViewRecordStatus"),
+    source: el("approvedViewSource"),
+    finalizedAt: el("approvedViewFinalizedAt"),
+    signed: el("approvedViewSigned"),
+    approvedBy: el("approvedViewApprovedBy"),
+
+    drawing: el("approvedSnapshotDrawing"),
+    structure: el("approvedSnapshotStructure")
+  };
+
+
+  /* =====================================================
+     HELPERS
+  ===================================================== */
+
+  function displayValue(value, fallback = "—") {
+
+    if (
+      value === null ||
+      value === undefined ||
+      String(value).trim() === ""
+    ) {
+      return fallback;
+    }
+
+    return String(value).trim();
+  }
+
+
+  function setText(element, value) {
+
+    if (!element) {
+      return;
+    }
+
+    element.textContent =
+      displayValue(value);
+  }
+
+
+  function escapeHtml(value) {
+
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+
+  function formatDateTime(value) {
+
+    if (!value) {
+      return "—";
+    }
+
+    const date =
+      new Date(value);
+
+    if (
+      Number.isNaN(
+        date.getTime()
+      )
+    ) {
+      return "—";
+    }
+
+    return new Intl.DateTimeFormat(
+      "en-IN",
+      {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      }
+    ).format(date);
+  }
+
+
+  function formatSource(value) {
+
+    const source =
+      String(value || "")
+        .trim()
+        .toUpperCase();
+
+    if (source === "BASELINE") {
+      return "Initial CTR";
+    }
+
+    if (source === "ALTERATION") {
+      return "Alteration";
+    }
+
+    if (source === "CORRECTION") {
+      return "Correction";
+    }
+
+    return displayValue(value);
+  }
+
+
+  function setStatus(
+    message,
+    type = "info"
+  ) {
+
+    if (!ui.status) {
+      return;
+    }
+
+    if (!message) {
+      ui.status.hidden = true;
+      ui.status.textContent = "";
+      return;
+    }
+
+    ui.status.hidden = false;
+    ui.status.textContent = message;
+    ui.status.dataset.type = type;
+  }
+
+
+  function getClient() {
+
+    try {
+
+      if (
+        typeof supabaseClient !== "undefined" &&
+        supabaseClient
+      ) {
+        return supabaseClient;
+      }
+
+    }
+
+    catch (_) {
+      // continue
+    }
+
+
+    return (
+      window.supabaseClient ||
+      null
     );
+  }
 
 
-  const approvedViewHeroStatus =
-    document.getElementById(
-      "approvedViewHeroStatus"
-    );
+  async function waitForClient() {
+
+    for (
+      let attempt = 0;
+      attempt < 100;
+      attempt += 1
+    ) {
+
+      const client =
+        getClient();
+
+      if (client) {
+        return client;
+      }
+
+      await new Promise(
+        resolve =>
+          setTimeout(
+            resolve,
+            50
+          )
+      );
+    }
+
+    return null;
+  }
 
 
-  const approvedViewStatus =
-    document.getElementById(
-      "approvedViewStatus"
-    );
+  /* =====================================================
+     URL
+  ===================================================== */
 
-
-  const approvedViewStation =
-    document.getElementById(
-      "approvedViewStation"
-    );
-
-
-  const approvedViewStationCode =
-    document.getElementById(
-      "approvedViewStationCode"
-    );
-
-
-  const approvedViewVersion =
-    document.getElementById(
-      "approvedViewVersion"
-    );
-
-
-  const approvedViewRecordStatus =
-    document.getElementById(
-      "approvedViewRecordStatus"
-    );
-
-
-  const approvedViewSource =
-    document.getElementById(
-      "approvedViewSource"
-    );
-
-
-  const approvedViewFinalizedAt =
-    document.getElementById(
-      "approvedViewFinalizedAt"
-    );
-
-
-  const approvedViewSigned =
-    document.getElementById(
-      "approvedViewSigned"
-    );
-
-
-  const approvedViewApprovedBy =
-    document.getElementById(
-      "approvedViewApprovedBy"
-    );
-
-
-  const approvedSnapshotDrawing =
-    document.getElementById(
-      "approvedSnapshotDrawing"
-    );
-
-
-  const approvedSnapshotStructure =
-    document.getElementById(
-      "approvedSnapshotStructure"
-    );
-
-
-  /* =======================================================
-     URL PARAMETERS
-  ======================================================= */
-
-  function readUrlParameters() {
+  function readParams() {
 
     const params =
       new URLSearchParams(
@@ -132,115 +221,63 @@
       );
 
 
-    approvedViewState.versionId =
-      params.get("versionId") ||
-      params.get("version_id") ||
-      null;
-
-
-    approvedViewState.stationId =
+    state.stationId =
       params.get("station") ||
       params.get("stationId") ||
       null;
 
 
-    const versionValue =
-      params.get("version") ||
-      params.get("v");
+    state.versionId =
+      params.get("versionId") ||
+      params.get("version_id") ||
+      null;
 
 
-    approvedViewState.versionNumber =
-      versionValue
-        ? Number(versionValue)
+    const version =
+      Number(
+        params.get("version")
+      );
+
+
+    state.versionNumber =
+      Number.isFinite(version)
+        ? version
         : null;
-
   }
 
 
-  /* =======================================================
-     STATUS
-  ======================================================= */
+  /* =====================================================
+     LOAD APPROVED VERSION
+  ===================================================== */
 
-  function setPageStatus(
-    message,
-    type = "info"
-  ) {
-
-    if (!approvedViewStatus) {
-      return;
-    }
-
-
-    if (!message) {
-
-      approvedViewStatus.hidden =
-        true;
-
-      approvedViewStatus.textContent =
-        "";
-
-      return;
-
-    }
-
-
-    approvedViewStatus.hidden =
-      false;
-
-
-    approvedViewStatus.textContent =
-      message;
-
-
-    approvedViewStatus.dataset.type =
-      type;
-
-  }
-
-
-  /* =======================================================
-     LOAD VERSION
-  ======================================================= */
-
-  async function loadApprovedVersion() {
+  async function loadVersion(client) {
 
     let query =
-      supabaseClient
-        .from(
-          "ctr_versions"
-        )
-        .select(
-          `
-            id,
-            station_id,
-            version_number,
-            version_label,
-            source_type,
-            status,
-            previous_version_id,
-            ctr_snapshot,
-            pdf_path,
-            digitally_signed,
-            signed_by,
-            signed_at,
-            finalized_at,
-            created_at
-          `
-        );
+      client
+        .from("ctr_versions")
+        .select(`
+          id,
+          station_id,
+          version_number,
+          version_label,
+          source_type,
+          status,
+          ctr_snapshot,
+          pdf_path,
+          digitally_signed,
+          signed_by,
+          signed_at,
+          finalized_at,
+          created_at
+        `);
 
 
-    /* -----------------------------------------------------
-       Prefer exact version ID when available
-    ----------------------------------------------------- */
-
-    if (
-      approvedViewState.versionId
-    ) {
+    if (state.versionId) {
 
       query =
         query.eq(
           "id",
-          approvedViewState.versionId
+          state.versionId
         );
 
     }
@@ -248,9 +285,9 @@
     else {
 
       if (
-        !approvedViewState.stationId ||
+        !state.stationId ||
         !Number.isFinite(
-          approvedViewState.versionNumber
+          state.versionNumber
         )
       ) {
 
@@ -265,11 +302,11 @@
         query
           .eq(
             "station_id",
-            approvedViewState.stationId
+            state.stationId
           )
           .eq(
             "version_number",
-            approvedViewState.versionNumber
+            state.versionNumber
           );
 
     }
@@ -298,52 +335,50 @@
     }
 
 
-    approvedViewState.versionRecord =
-      data;
+    if (state.stationId && String(data.station_id) !== String(state.stationId))
+      throw new Error("This version belongs to a different station.");
+    if (!["BASELINE_APPROVED","APPROVED","FINAL_APPROVED","SUPERSEDED","ARCHIVED"].includes(data.status)) throw new Error("An approved version is required.");
+    state.version = data;
 
 
-    approvedViewState.stationId =
+    state.stationId =
       data.station_id;
 
 
-    approvedViewState.versionNumber =
+    state.versionNumber =
       Number(
         data.version_number
       );
 
 
-    approvedViewState.snapshot =
-      data.ctr_snapshot || null;
-
+    state.snapshot =
+      data.ctr_snapshot ||
+      null;
   }
 
 
-  /* =======================================================
+  /* =====================================================
      LOAD STATION
-  ======================================================= */
+  ===================================================== */
 
-  async function loadStationRecord() {
+  async function loadStation(client) {
 
     const {
       data,
       error
     } =
-      await supabaseClient
-        .from(
-          "stations"
-        )
-        .select(
-          `
-            id,
-            station_name,
-            station_code,
-            division,
-            sectional_incharge_designation
-          `
-        )
+      await client
+        .from("stations")
+        .select(`
+          id,
+          station_name,
+          station_code,
+          division,
+          sectional_incharge_designation
+        `)
         .eq(
           "id",
-          approvedViewState.stationId
+          state.stationId
         )
         .maybeSingle();
 
@@ -353,58 +388,42 @@
     }
 
 
-    approvedViewState.stationRecord =
+    state.station =
       data || {};
-
   }
 
 
-  /* =======================================================
-     SNAPSHOT HELPERS
-  ======================================================= */
+  /* =====================================================
+     SNAPSHOT DATA
+  ===================================================== */
 
-  function getDrawingData() {
+  function getDrawing() {
 
     const snapshot =
-      approvedViewState.snapshot;
+      state.snapshot;
 
 
     if (
       !snapshot ||
       typeof snapshot !== "object"
     ) {
-
       return null;
-
     }
 
-
-    /*
-      Current approved versions store the actual
-      station drawing inside ctr_snapshot.drawing.
-    */
 
     if (
       snapshot.drawing &&
       typeof snapshot.drawing === "object"
     ) {
-
       return snapshot.drawing;
-
     }
 
-
-    /*
-      Backward compatibility for older versions.
-    */
 
     if (
       snapshot.stationCtrRacks ||
       snapshot.connectedEnds
     ) {
-
       return snapshot;
-
     }
 
 
@@ -412,59 +431,52 @@
       snapshot.draft_data &&
       typeof snapshot.draft_data === "object"
     ) {
-
       return snapshot.draft_data;
-
     }
 
 
     return null;
-
   }
 
 
   function getStationRacks() {
 
     const drawing =
-      getDrawingData();
-
+      getDrawing();
 
     return Array.isArray(
       drawing?.stationCtrRacks
     )
       ? drawing.stationCtrRacks
       : [];
-
   }
 
 
   function getConnectedEnds() {
 
     const drawing =
-      getDrawingData();
-
+      getDrawing();
 
     return Array.isArray(
       drawing?.connectedEnds
     )
       ? drawing.connectedEnds
       : [];
-
   }
 
 
-  /* =======================================================
+  /* =====================================================
      RECORD INFORMATION
-  ======================================================= */
+  ===================================================== */
 
-  function renderRecordInformation() {
+  function renderInformation() {
 
     const record =
-      approvedViewState.versionRecord || {};
+      state.version || {};
 
 
     const station =
-      approvedViewState.stationRecord || {};
+      state.station || {};
 
 
     const stationName =
@@ -482,58 +494,53 @@
     const versionLabel =
       record.version_label ||
       (
-        record.version_number
-          ? `V${record.version_number}`
-          : "—"
+        Number(record.version_number) === 1
+          ? "Initial CTR"
+          : `Version ${record.version_number}`
       );
 
 
-    if (
-      approvedViewTitle
-    ) {
+    if (ui.title) {
 
-      approvedViewTitle.textContent =
+      ui.title.textContent =
         `${stationName} (${stationCode}) — ${versionLabel}`;
-
     }
 
 
     setText(
-      approvedViewStation,
+      ui.station,
       stationName
     );
 
 
     setText(
-      approvedViewStationCode,
+      ui.stationCode,
       stationCode
     );
 
 
     setText(
-      approvedViewVersion,
+      ui.version,
       versionLabel
     );
 
 
     setText(
-      approvedViewRecordStatus,
-      displayValue(
-        record.status
-      )
+      ui.recordStatus,
+      record.status
     );
 
 
     setText(
-      approvedViewSource,
-      formatSourceType(
+      ui.source,
+      formatSource(
         record.source_type
       )
     );
 
 
     setText(
-      approvedViewFinalizedAt,
+      ui.finalizedAt,
       formatDateTime(
         record.finalized_at ||
         record.created_at
@@ -542,7 +549,7 @@
 
 
     setText(
-      approvedViewSigned,
+      ui.signed,
       record.digitally_signed
         ? "Yes"
         : "No"
@@ -550,327 +557,200 @@
 
 
     /*
-      signed_by may be a UUID.
+     * Do not expose raw UUID as officer name.
+     */
+    const signedBy =
+      String(
+        record.signed_by || ""
+      );
 
-      We do not display a raw internal user UUID as
-      an officer name.
-    */
+
+    const looksLikeUuid =
+      /^[0-9a-f-]{30,}$/i
+        .test(
+          signedBy
+        );
+
 
     setText(
-      approvedViewApprovedBy,
-      getReadableApprover(
-        record.signed_by
-      )
-    );
-
-
-    if (
-      approvedViewHeroStatus
-    ) {
-
-      approvedViewHeroStatus.textContent =
-        `● ${displayValue(
-          record.status
-        )}`;
-
-    }
-
-  }
-
-
-  /* =======================================================
-     MAIN DRAWING
-  ======================================================= */
-
-  function renderApprovedDrawing() {
-
-    if (
-      !approvedSnapshotDrawing
-    ) {
-      return;
-    }
-
-
-    const racks =
-      getStationRacks();
-
-
-    const ends =
-      getConnectedEnds();
-
-
-    if (
-      racks.length === 0 &&
-      ends.length === 0
-    ) {
-
-      approvedSnapshotDrawing.innerHTML =
-        `
-          <div class="approval-empty">
-
-            <strong>
-              No drawing data stored
-            </strong>
-
-            <p>
-              This approved version does not contain
-              station CTR drawing data.
-            </p>
-
-          </div>
-        `;
-
-      return;
-
-    }
-
-
-    approvedSnapshotDrawing.innerHTML =
-      "";
-
-
-    const station =
-      approvedViewState.stationRecord || {};
-
-
-    /* -----------------------------------------------------
-       STATION RACK DRAWINGS
-    ----------------------------------------------------- */
-
-    racks.forEach(
-      function (
-        rack,
-        rackIndex
-      ) {
-
-        const wrapper =
-          document.createElement(
-            "section"
-          );
-
-
-        wrapper.style.marginBottom =
-          "26px";
-
-
-        wrapper.innerHTML =
-          `
-            <div
-              style="
-                margin-bottom: 10px;
-                font-weight: 700;
-                color: #0c2d53;
-              "
-            >
-              ${escapeHtml(
-                displayValue(
-                  station.station_name
-                )
-              )}
-              STATION —
-              ${escapeHtml(
-                rack.name ||
-                `K${rackIndex + 1}`
-              )}
-            </div>
-          `;
-
-
-        wrapper.appendChild(
-          createRackSvg(
-            rack
+      ui.approvedBy,
+      looksLikeUuid
+        ? "Approved Officer"
+        : (
+            signedBy ||
+            "Approved Officer"
           )
-        );
-
-
-        approvedSnapshotDrawing.appendChild(
-          wrapper
-        );
-
-      }
     );
 
 
-    /* -----------------------------------------------------
-       CONNECTED ENDS
-    ----------------------------------------------------- */
+    if (ui.heroStatus) {
 
-    if (
-      ends.length > 0
-    ) {
-
-      const endHeading =
-        document.createElement(
-          "div"
-        );
-
-
-      endHeading.style.cssText =
-        `
-          margin-top: 32px;
-          margin-bottom: 14px;
-          padding-top: 20px;
-          border-top: 1px solid #dbe3ed;
-          font-size: 16px;
-          font-weight: 700;
-          color: #0c2d53;
-        `;
-
-
-      endHeading.textContent =
-        "Connected Ends / Location Boxes";
-
-
-      approvedSnapshotDrawing.appendChild(
-        endHeading
-      );
-
-
-      ends.forEach(
-        function (
-          end,
-          endIndex
-        ) {
-
-          const endCard =
-            document.createElement(
-              "div"
-            );
-
-
-          endCard.style.cssText =
-            `
-              border: 1px solid #dbe3ed;
-              border-radius: 6px;
-              padding: 16px;
-              margin-bottom: 14px;
-              background: #f9fbfd;
-            `;
-
-
-          const locations =
-            Array.isArray(
-              end.locations
-            )
-              ? end.locations
-              : [];
-
-
-          endCard.innerHTML =
-            `
-              <strong
-                style="
-                  color: #0c2d53;
-                  font-size: 15px;
-                "
-              >
-                ${escapeHtml(
-                  end.name ||
-                  `Connected End ${endIndex + 1}`
-                )}
-              </strong>
-
-              <div
-                style="
-                  margin-top: 5px;
-                  color: #60758a;
-                  font-size: 12px;
-                "
-              >
-                ${locations.length}
-                Location Box${locations.length === 1 ? "" : "es"}
-              </div>
-            `;
-
-
-          locations.forEach(
-            function (
-              location,
-              locationIndex
-            ) {
-
-              const locationBlock =
-                document.createElement(
-                  "div"
-                );
-
-
-              locationBlock.style.cssText =
-                `
-                  margin-top: 14px;
-                  padding-top: 14px;
-                  border-top: 1px solid #e1e8f0;
-                `;
-
-
-              const title =
-                document.createElement(
-                  "div"
-                );
-
-
-              title.style.cssText =
-                `
-                  font-weight: 700;
-                  color: #173e6e;
-                  margin-bottom: 10px;
-                `;
-
-
-              title.textContent =
-                location.name ||
-                `Location Box ${locationIndex + 1}`;
-
-
-              locationBlock.appendChild(
-                title
-              );
-
-
-              const locationRacks =
-                Array.isArray(
-                  location.racks
-                )
-                  ? location.racks
-                  : [];
-
-
-              locationRacks.forEach(
-                function (rack) {
-
-                  locationBlock.appendChild(
-                    createRackSvg(
-                      rack
-                    )
-                  );
-
-                }
-              );
-
-
-              endCard.appendChild(
-                locationBlock
-              );
-
-            }
-          );
-
-
-          approvedSnapshotDrawing.appendChild(
-            endCard
-          );
-
-        }
-      );
-
+      ui.heroStatus.textContent =
+        `● ${displayValue(
+          record.status,
+          "APPROVED"
+        )}`;
     }
-
   }
 
 
-  /* =======================================================
-     SVG RACK DRAWING
-  ======================================================= */
+  /* =====================================================
+     SVG HELPERS
+  ===================================================== */
+
+  function svgElement(name) {
+
+    return document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      name
+    );
+  }
+
+
+  function addText(
+    svg,
+    x,
+    y,
+    value,
+    options = {}
+  ) {
+
+    const text =
+      svgElement("text");
+
+
+    text.setAttribute(
+      "x",
+      x
+    );
+
+
+    text.setAttribute(
+      "y",
+      y
+    );
+
+
+    text.setAttribute(
+      "font-family",
+      "Arial, sans-serif"
+    );
+
+
+    text.setAttribute(
+      "font-size",
+      options.size || "11"
+    );
+
+
+    text.setAttribute(
+      "font-weight",
+      options.weight || "400"
+    );
+
+
+    text.setAttribute(
+      "fill",
+      "#0b1725"
+    );
+
+
+    if (options.anchor) {
+
+      text.setAttribute(
+        "text-anchor",
+        options.anchor
+      );
+    }
+
+
+    text.textContent =
+      String(
+        value ?? ""
+      );
+
+
+    svg.appendChild(text);
+  }
+
+
+  function addCircle(
+    svg,
+    x,
+    y
+  ) {
+
+    const circle =
+      svgElement(
+        "circle"
+      );
+
+
+    circle.setAttribute(
+      "cx",
+      x
+    );
+
+
+    circle.setAttribute(
+      "cy",
+      y
+    );
+
+
+    circle.setAttribute(
+      "r",
+      4
+    );
+
+
+    circle.setAttribute(
+      "fill",
+      "#ffffff"
+    );
+
+
+    circle.setAttribute(
+      "stroke",
+      "#111111"
+    );
+
+
+    circle.setAttribute(
+      "stroke-width",
+      "1.2"
+    );
+
+
+    svg.appendChild(
+      circle
+    );
+  }
+
+
+  function terminalNumber(
+    terminal,
+    index
+  ) {
+
+    const value =
+      terminal?.number;
+
+
+    if (
+      value !== null &&
+      value !== undefined &&
+      String(value).trim() !== ""
+    ) {
+      return String(value);
+    }
+
+
+    return String(
+      index + 1
+    );
+  }
+
 
   function createRackSvg(
     rack
@@ -886,10 +766,10 @@
 
     const maxTerminals =
       rows.reduce(
-        function (
+        (
           highest,
           row
-        ) {
+        ) => {
 
           const count =
             Array.isArray(
@@ -912,11 +792,8 @@
     const width =
       Math.max(
         900,
-        150 +
-        (
-          maxTerminals *
-          52
-        )
+        160 +
+        maxTerminals * 52
       );
 
 
@@ -924,20 +801,12 @@
       Math.max(
         160,
         80 +
-        (
-          rows.length *
-          120
-        )
+        rows.length * 120
       );
 
 
-    const svgNamespace =
-      "http://www.w3.org/2000/svg";
-
-
     const svg =
-      document.createElementNS(
-        svgNamespace,
+      svgElement(
         "svg"
       );
 
@@ -973,15 +842,12 @@
       "4px";
 
 
-    /* -----------------------------------------------------
-       RACK NAME
-    ----------------------------------------------------- */
-
-    addSvgText(
+    addText(
       svg,
       width / 2,
       30,
-      rack?.name || "CTR Rack",
+      rack?.name ||
+      "CTR Rack",
       {
         anchor: "middle",
         weight: "700",
@@ -990,74 +856,54 @@
     );
 
 
-    /* -----------------------------------------------------
-       ROWS + TERMINALS
-    ----------------------------------------------------- */
-
     rows.forEach(
-      function (
+      (
         row,
         rowIndex
-      ) {
+      ) => {
 
         const y =
           80 +
-          (
-            rowIndex *
-            120
-          );
+          rowIndex * 120;
 
 
-        addSvgText(
+        addText(
           svg,
           35,
           y + 20,
-          row.label ||
+          row?.label ||
+          row?.name ||
           String(
             rowIndex + 1
           ),
           {
             weight: "700",
-            size: "14"
+            size: "13"
           }
         );
 
 
         const terminals =
           Array.isArray(
-            row.terminals
+            row?.terminals
           )
             ? row.terminals
             : [];
 
 
         terminals.forEach(
-          function (
+          (
             terminal,
             terminalIndex
-          ) {
+          ) => {
 
             const x =
               110 +
-              (
-                terminalIndex *
-                52
-              );
+              terminalIndex * 52;
 
-
-            const topY =
-              y;
-
-
-            const bottomY =
-              y + 40;
-
-
-            /* vertical terminal line */
 
             const line =
-              document.createElementNS(
-                svgNamespace,
+              svgElement(
                 "line"
               );
 
@@ -1070,7 +916,7 @@
 
             line.setAttribute(
               "y1",
-              topY
+              y
             );
 
 
@@ -1082,7 +928,7 @@
 
             line.setAttribute(
               "y2",
-              bottomY
+              y + 40
             );
 
 
@@ -1103,27 +949,25 @@
             );
 
 
-            addSvgCircle(
+            addCircle(
               svg,
               x,
-              topY,
-              4
+              y
             );
 
 
-            addSvgCircle(
+            addCircle(
               svg,
               x,
-              bottomY,
-              4
+              y + 40
             );
 
 
-            addSvgText(
+            addText(
               svg,
-              x + 11,
+              x + 10,
               y + 24,
-              displayTerminalNumber(
+              terminalNumber(
                 terminal,
                 terminalIndex
               ),
@@ -1134,34 +978,27 @@
             );
 
 
-            /*
-              Display circuit particulars only when
-              meaningful data exists.
-            */
-
             const particular =
-              String(
-                terminal?.particular ||
+              displayValue(
+                terminal?.particular,
                 ""
-              )
-                .trim();
+              );
 
 
-            if (
-              particular
-            ) {
+            if (particular) {
 
-              addSvgText(
+              addText(
                 svg,
                 x,
                 y + 62,
                 particular,
                 {
-                  anchor: "middle",
-                  size: "8"
+                  anchor:
+                    "middle",
+                  size:
+                    "8"
                 }
               );
-
             }
 
           }
@@ -1172,158 +1009,18 @@
 
 
     return svg;
-
   }
 
 
-  function addSvgCircle(
-    svg,
-    x,
-    y,
-    radius
-  ) {
+  /* =====================================================
+     DRAWING
+  ===================================================== */
 
-    const circle =
-      document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "circle"
-      );
+  function renderDrawing() {
 
-
-    circle.setAttribute(
-      "cx",
-      x
-    );
-
-
-    circle.setAttribute(
-      "cy",
-      y
-    );
-
-
-    circle.setAttribute(
-      "r",
-      radius
-    );
-
-
-    circle.setAttribute(
-      "fill",
-      "#ffffff"
-    );
-
-
-    circle.setAttribute(
-      "stroke",
-      "#111111"
-    );
-
-
-    circle.setAttribute(
-      "stroke-width",
-      "1.2"
-    );
-
-
-    svg.appendChild(
-      circle
-    );
-
-  }
-
-
-  function addSvgText(
-    svg,
-    x,
-    y,
-    value,
-    options = {}
-  ) {
-
-    const text =
-      document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "text"
-      );
-
-
-    text.setAttribute(
-      "x",
-      x
-    );
-
-
-    text.setAttribute(
-      "y",
-      y
-    );
-
-
-    text.setAttribute(
-      "fill",
-      "#0b1725"
-    );
-
-
-    text.setAttribute(
-      "font-family",
-      "Arial, sans-serif"
-    );
-
-
-    text.setAttribute(
-      "font-size",
-      options.size || "11"
-    );
-
-
-    text.setAttribute(
-      "font-weight",
-      options.weight || "400"
-    );
-
-
-    if (
-      options.anchor
-    ) {
-
-      text.setAttribute(
-        "text-anchor",
-        options.anchor
-      );
-
-    }
-
-
-    text.textContent =
-      String(
-        value ?? ""
-      );
-
-
-    svg.appendChild(
-      text
-    );
-
-  }
-
-
-  /* =======================================================
-     STRUCTURE VIEW
-  ======================================================= */
-
-  function renderApprovedStructure() {
-
-    if (
-      !approvedSnapshotStructure
-    ) {
+    if (!ui.drawing) {
       return;
     }
-
-
-    approvedSnapshotStructure.innerHTML =
-      "";
 
 
     const racks =
@@ -1334,41 +1031,79 @@
       getConnectedEnds();
 
 
+    ui.drawing.innerHTML =
+      "";
+
+
     if (
       racks.length === 0 &&
       ends.length === 0
     ) {
 
-      approvedSnapshotStructure.innerHTML =
+      ui.drawing.innerHTML =
         `
           <div class="approval-empty">
-
             <strong>
-              No CTR structure available
+              No drawing data stored
             </strong>
-
+            <p>
+              This approved CTR version does not contain
+              retained engineering drawing data.
+            </p>
           </div>
         `;
 
       return;
-
     }
 
 
     racks.forEach(
-      function (
+      (
         rack,
-        rackIndex
-      ) {
+        index
+      ) => {
 
-        approvedSnapshotStructure.appendChild(
-          createRackStructureCard(
-            rack,
-            `Station CTR — ${
-              rack.name ||
-              `K${rackIndex + 1}`
-            }`
+        const section =
+          document.createElement(
+            "section"
+          );
+
+
+        section.style.marginBottom =
+          "28px";
+
+
+        section.innerHTML =
+          `
+            <div
+              style="
+                font-weight:700;
+                color:#0c2d53;
+                margin-bottom:10px;
+              "
+            >
+              ${escapeHtml(
+                state.station?.station_name ||
+                "Station"
+              )}
+              —
+              ${escapeHtml(
+                rack?.name ||
+                `K${index + 1}`
+              )}
+            </div>
+          `;
+
+
+        section.appendChild(
+          createRackSvg(
+            rack
           )
+        );
+
+
+        ui.drawing.appendChild(
+          section
         );
 
       }
@@ -1376,10 +1111,18 @@
 
 
     ends.forEach(
-      function (
+      (
         end,
         endIndex
-      ) {
+      ) => {
+
+        const locations =
+          Array.isArray(
+            end?.locations
+          )
+            ? end.locations
+            : [];
+
 
         const endSection =
           document.createElement(
@@ -1389,119 +1132,104 @@
 
         endSection.style.cssText =
           `
-            margin-top: 24px;
-            border: 1px solid #cfd9e5;
-            border-radius: 6px;
-            background: #ffffff;
-            padding: 18px;
+            margin-top:30px;
+            padding-top:20px;
+            border-top:1px solid #dbe3ed;
           `;
-
-
-        const locations =
-          Array.isArray(
-            end.locations
-          )
-            ? end.locations
-            : [];
 
 
         endSection.innerHTML =
           `
-            <div
+            <h3
               style="
-                margin-bottom: 14px;
+                color:#0c2d53;
+                margin-bottom:14px;
               "
             >
-
-              <span
-                style="
-                  color: #2563eb;
-                  font-size: 11px;
-                  font-weight: 700;
-                  letter-spacing: .08em;
-                "
-              >
-                CONNECTED END
-              </span>
-
-              <h3
-                style="
-                  margin: 5px 0;
-                  color: #0c2d53;
-                "
-              >
-                ${escapeHtml(
-                  end.name ||
-                  `Connected End ${endIndex + 1}`
-                )}
-              </h3>
-
-              <small>
-                ${locations.length}
-                location box${locations.length === 1 ? "" : "es"}
-              </small>
-
-            </div>
+              ${escapeHtml(
+                end?.name ||
+                `Connected End ${endIndex + 1}`
+              )}
+            </h3>
           `;
 
 
         locations.forEach(
-          function (
+          (
             location,
             locationIndex
-          ) {
+          ) => {
 
-            const locationTitle =
+            const title =
               document.createElement(
                 "h4"
               );
 
 
-            locationTitle.style.cssText =
-              `
-                margin:
-                  20px 0 10px;
-                color: #173e6e;
-              `;
-
-
-            locationTitle.textContent =
-              location.name ||
+            title.textContent =
+              location?.name ||
               `Location Box ${locationIndex + 1}`;
 
 
+            title.style.color =
+              "#173e6e";
+
+
             endSection.appendChild(
-              locationTitle
+              title
             );
 
 
-            const locationRacks =
+            let locationRacks =
               Array.isArray(
-                location.racks
+                location?.racks
               )
                 ? location.racks
                 : [];
 
 
-            locationRacks.forEach(
-              function (
-                rack,
-                rackIndex
-              ) {
+            if (
+              locationRacks.length === 0 &&
+              Array.isArray(
+                location?.rows
+              )
+            ) {
 
-                endSection.appendChild(
-                  createRackStructureCard(
-                    rack,
-                    `${
-                      location.name ||
-                      `Location Box ${locationIndex + 1}`
-                    } — ${
-                      rack.name ||
-                      `K${rackIndex + 1}`
-                    }`
+              locationRacks = [
+                {
+                  name:
+                    location?.name ||
+                    "Location Box",
+                  rows:
+                    location.rows
+                }
+              ];
+            }
+
+
+            locationRacks.forEach(
+              rack => {
+
+                const wrap =
+                  document.createElement(
+                    "div"
+                  );
+
+
+                wrap.style.marginBottom =
+                  "20px";
+
+
+                wrap.appendChild(
+                  createRackSvg(
+                    rack
                   )
                 );
 
+
+                endSection.appendChild(
+                  wrap
+                );
               }
             );
 
@@ -1509,1074 +1237,202 @@
         );
 
 
-        approvedSnapshotStructure.appendChild(
+        ui.drawing.appendChild(
           endSection
         );
 
       }
     );
-
   }
 
 
-  /* =======================================================
-     RACK STRUCTURE CARD
-  ======================================================= */
+  /* =====================================================
+     STRUCTURE SUMMARY
+  ===================================================== */
 
-  function createRackStructureCard(
-    rack,
-    title
-  ) {
+  function renderStructure() {
 
-    const card =
-      document.createElement(
-        "section"
-      );
-
-
-    card.style.cssText =
-      `
-        margin-bottom: 18px;
-        border: 1px solid #dbe3ed;
-        border-radius: 6px;
-        background: #ffffff;
-        overflow: hidden;
-      `;
-
-
-    const header =
-      document.createElement(
-        "div"
-      );
-
-
-    header.style.cssText =
-      `
-        padding: 14px 16px;
-        background: #f4f7fb;
-        border-bottom: 1px solid #dbe3ed;
-      `;
-
-
-    header.innerHTML =
-      `
-        <strong
-          style="
-            color: #0c2d53;
-          "
-        >
-          ${escapeHtml(title)}
-        </strong>
-      `;
-
-
-    card.appendChild(
-      header
-    );
-
-
-    /* -----------------------------------------------------
-       FUSE DETAILS
-    ----------------------------------------------------- */
-
-    const fuseDetails =
-      Array.isArray(
-        rack?.fuseDetails
-      )
-        ? rack.fuseDetails
-        : Array.isArray(
-            rack?.fuses
-          )
-          ? rack.fuses
-          : [];
-
-
-    if (
-      fuseDetails.length > 0
-    ) {
-
-      const fuseRow =
-        document.createElement(
-          "div"
-        );
-
-
-      fuseRow.style.cssText =
-        `
-          padding: 12px 16px;
-          border-bottom: 1px solid #e4eaf1;
-          font-size: 12px;
-        `;
-
-
-      fuseRow.innerHTML =
-        `
-          <strong>
-            Fuse:
-          </strong>
-
-          ${escapeHtml(
-            fuseDetails
-              .map(
-                getFuseDisplayText
-              )
-              .join(", ")
-          )}
-        `;
-
-
-      card.appendChild(
-        fuseRow
-      );
-
+    if (!ui.structure) {
+      return;
     }
 
 
-    const rows =
-      Array.isArray(
-        rack?.rows
-      )
-        ? rack.rows
-        : [];
+    const racks =
+      getStationRacks();
 
 
-    if (
-      rows.length === 0
-    ) {
-
-      const empty =
-        document.createElement(
-          "div"
-        );
+    const ends =
+      getConnectedEnds();
 
 
-      empty.style.padding =
-        "16px";
+    let rowCount = 0;
+    let terminalCount = 0;
+    let locationCount = 0;
 
 
-      empty.textContent =
-        "No rows stored in this rack.";
+    racks.forEach(
+      rack => {
 
-
-      card.appendChild(
-        empty
-      );
-
-
-      return card;
-
-    }
-
-
-    rows.forEach(
-      function (
-        row,
-        rowIndex
-      ) {
-
-        const rowSection =
-          document.createElement(
-            "div"
-          );
-
-
-        rowSection.style.padding =
-          "14px 16px";
-
-
-        if (
-          rowIndex > 0
-        ) {
-
-          rowSection.style.borderTop =
-            "1px solid #e4eaf1";
-
-        }
-
-
-        const rowTitle =
-          document.createElement(
-            "strong"
-          );
-
-
-        rowTitle.style.cssText =
-          `
-            display: block;
-            margin-bottom: 10px;
-            color: #173e6e;
-          `;
-
-
-        rowTitle.textContent =
-          `Row ${
-            row?.label ||
-            rowIndex + 1
-          }`;
-
-
-        rowSection.appendChild(
-          rowTitle
-        );
-
-
-        const terminals =
+        const rows =
           Array.isArray(
-            row?.terminals
+            rack?.rows
           )
-            ? row.terminals
+            ? rack.rows
             : [];
 
 
-        const tableWrap =
-          document.createElement(
-            "div"
-          );
+        rowCount +=
+          rows.length;
 
 
-        tableWrap.style.overflowX =
-          "auto";
+        rows.forEach(
+          row => {
+
+            terminalCount +=
+              Array.isArray(
+                row?.terminals
+              )
+                ? row.terminals.length
+                : 0;
+          }
+        );
+
+      }
+    );
 
 
-        const table =
-          document.createElement(
-            "table"
-          );
+    ends.forEach(
+      end => {
 
-
-        table.style.cssText =
-          `
-            width: 100%;
-            border-collapse: collapse;
-            min-width: 760px;
-            font-size: 12px;
-          `;
-
-
-        table.innerHTML =
-          `
-            <thead>
-
-              <tr>
-
-                <th>Terminal</th>
-
-                <th>Status</th>
-
-                <th>Particular</th>
-
-                <th>Location Box</th>
-
-                <th>Location Terminal</th>
-
-                <th>Remarks</th>
-
-              </tr>
-
-            </thead>
-
-            <tbody>
-
-              ${
-                terminals
-                  .map(
-                    function (
-                      terminal,
-                      terminalIndex
-                    ) {
-
-                      return `
-                        <tr>
-
-                          <td>
-                            ${escapeHtml(
-                              displayTerminalNumber(
-                                terminal,
-                                terminalIndex
-                              )
-                            )}
-                          </td>
-
-                          <td>
-                            ${escapeHtml(
-                              displayValue(
-                                terminal.status
-                              )
-                            )}
-                          </td>
-
-                          <td>
-                            ${escapeHtml(
-                              displayValue(
-                                terminal.particular
-                              )
-                            )}
-                          </td>
-
-                          <td>
-                            ${escapeHtml(
-                              displayValue(
-                                terminal.locationBox
-                              )
-                            )}
-                          </td>
-
-                          <td>
-                            ${escapeHtml(
-                              displayValue(
-                                terminal.locationTerminal
-                              )
-                            )}
-                          </td>
-
-                          <td>
-                            ${escapeHtml(
-                              displayValue(
-                                terminal.remarks
-                              )
-                            )}
-                          </td>
-
-                        </tr>
-                      `;
-
-                    }
-                  )
-                  .join("")
-              }
-
-            </tbody>
-          `;
-
-
-        /*
-          Small local styling so this viewer does not
-          depend on editable station-table classes.
-        */
-
-        table
-          .querySelectorAll(
-            "th"
+        const locations =
+          Array.isArray(
+            end?.locations
           )
-          .forEach(
-            function (cell) {
-
-              cell.style.cssText =
-                `
-                  text-align: left;
-                  padding: 8px;
-                  background: #edf2f7;
-                  border: 1px solid #dbe3ed;
-                  color: #0c2d53;
-                `;
-
-            }
-          );
+            ? end.locations
+            : [];
 
 
-        table
-          .querySelectorAll(
-            "td"
-          )
-          .forEach(
-            function (cell) {
-
-              cell.style.cssText =
-                `
-                  padding: 8px;
-                  border: 1px solid #dbe3ed;
-                  vertical-align: top;
-                `;
-
-            }
-          );
-
-
-        tableWrap.appendChild(
-          table
-        );
-
-
-        rowSection.appendChild(
-          tableWrap
-        );
-
-
-        card.appendChild(
-          rowSection
-        );
-
+        locationCount +=
+          locations.length;
       }
     );
 
 
-    return card;
+    ui.structure.innerHTML =
+      `
+        <div
+          class="station-summary-grid"
+          style="margin-top:0;"
+        >
 
+          <article class="summary-card">
+            <span>
+              STATION RACKS
+            </span>
+            <strong>
+              ${racks.length}
+            </strong>
+          </article>
+
+          <article class="summary-card">
+            <span>
+              CTR ROWS
+            </span>
+            <strong>
+              ${rowCount}
+            </strong>
+          </article>
+
+          <article class="summary-card">
+            <span>
+              TERMINALS
+            </span>
+            <strong>
+              ${terminalCount}
+            </strong>
+          </article>
+
+          <article class="summary-card">
+            <span>
+              LOCATION BOXES
+            </span>
+            <strong>
+              ${locationCount}
+            </strong>
+          </article>
+
+        </div>
+      `;
   }
 
 
-  /* =======================================================
-     UTILITY
-  ======================================================= */
-
-  function setText(
-    element,
-    value
-  ) {
-
-    if (!element) {
-      return;
-    }
-
-
-    element.textContent =
-      displayValue(
-        value
-      );
-
-  }
-
-
-  function displayValue(
-    value
-  ) {
-
-    if (
-      value === null ||
-      value === undefined ||
-      String(value).trim() === ""
-    ) {
-
-      return "—";
-
-    }
-
-
-    return String(value);
-
-  }
-
-
-  function formatSourceType(
-    value
-  ) {
-
-    const source =
-      String(
-        value || ""
-      )
-        .trim()
-        .toUpperCase();
-
-
-    if (
-      source === "BASELINE"
-    ) {
-
-      return "Baseline";
-
-    }
-
-
-    if (
-      source === "ALTERATION"
-    ) {
-
-      return "Alteration";
-
-    }
-
-
-    if (
-      source === "CORRECTION"
-    ) {
-
-      return "Correction";
-
-    }
-
-
-    return displayValue(
-      value
-    );
-
-  }
-
-
-  function formatDateTime(
-    value
-  ) {
-
-    if (!value) {
-      return "—";
-    }
-
-
-    const date =
-      new Date(
-        value
-      );
-
-
-    if (
-      Number.isNaN(
-        date.getTime()
-      )
-    ) {
-
-      return "—";
-
-    }
-
-
-    return new Intl.DateTimeFormat(
-      "en-IN",
-      {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-      }
-    )
-      .format(
-        date
-      );
-
-  }
-
-
-  function displayTerminalNumber(
-    terminal,
-    index
-  ) {
-
-    const number =
-      terminal?.number;
-
-
-    if (
-      number !== null &&
-      number !== undefined &&
-      String(number).trim() !== ""
-    ) {
-
-      const numeric =
-        Number(number);
-
-
-      if (
-        Number.isFinite(
-          numeric
-        )
-      ) {
-
-        return String(
-          numeric
-        );
-
-      }
-
-
-      return String(
-        number
-      );
-
-    }
-
-
-    return String(
-      index + 1
-    );
-
-  }
-
-
-  function getFuseDisplayText(
-    fuse,
-    index
-  ) {
-
-    if (
-      fuse === null ||
-      fuse === undefined
-    ) {
-
-      return `Fuse ${index + 1}`;
-
-    }
-
-
-    if (
-      typeof fuse !== "object"
-    ) {
-
-      return String(fuse);
-
-    }
-
-
-    return (
-      fuse.label ||
-      fuse.name ||
-      fuse.number ||
-      fuse.rating ||
-      `Fuse ${index + 1}`
-    );
-
-  }
-
-
-  function getReadableApprover(
-    value
-  ) {
-
-    if (!value) {
-      return "—";
-    }
-
-
-    const text =
-      String(value)
-        .trim();
-
-
-    /*
-      Do not expose an internal Supabase UUID
-      as if it were an officer name.
-    */
-
-    const uuidPattern =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-
-    if (
-      uuidPattern.test(
-        text
-      )
-    ) {
-
-      return "—";
-
-    }
-
-
-    return text;
-
-  }
-
-
-  function escapeHtml(
-    value
-  ) {
-
-    return String(
-      value ?? ""
-    )
-      .replaceAll(
-        "&",
-        "&amp;"
-      )
-      .replaceAll(
-        "<",
-        "&lt;"
-      )
-      .replaceAll(
-        ">",
-        "&gt;"
-      )
-      .replaceAll(
-        "\"",
-        "&quot;"
-      )
-      .replaceAll(
-        "'",
-        "&#039;"
-      );
-
-  }
-  /* =========================================================
-   APPROVED SNAPSHOT -> PDF GENERATOR COMPATIBILITY
-========================================================= */
-
-function setupApprovedPdfCompatibility() {
-
-  const stationSelect =
-    document.getElementById("stationSvgRackSelect");
-
-  const stationHost =
-    document.getElementById("stationSvgHost");
-
-  const endSelect =
-    document.getElementById("locationSvgEndSelect");
-
-  const boxSelect =
-    document.getElementById("locationSvgBoxSelect");
-
-  const locationHost =
-    document.getElementById("locationSvgHost");
-
-
-  if (
-    !stationSelect ||
-    !stationHost ||
-    !endSelect ||
-    !boxSelect ||
-    !locationHost
-  ) {
-
-    console.warn(
-      "Approved PDF compatibility elements missing."
-    );
-
-    return;
-  }
-
-
-  const racks =
-    getStationRacks();
-
-  const ends =
-    getConnectedEnds();
-
-
-  /* ==============================
-     STATION CTR RACKS
-  ============================== */
-
-  stationSelect.innerHTML = "";
-
-
-  racks.forEach((rack, index) => {
-
-    const option =
-      document.createElement("option");
-
-    option.value =
-      rack.id || `rack-${index}`;
-
-    option.textContent =
-      rack.name || `K${index + 1}`;
-
-    stationSelect.appendChild(option);
-
-  });
-
-
-  function redrawStation() {
-
-    stationHost.innerHTML = "";
-
-
-    const rack =
-      racks.find(
-        (item, index) =>
-          (
-            item.id ||
-            `rack-${index}`
-          ) === stationSelect.value
-      ) || racks[0];
-
-
-    if (!rack) {
-      return;
-    }
-
-
-    stationHost.appendChild(
-      createRackSvg(rack)
-    );
-
-  }
-
-
-  stationSelect.addEventListener(
-    "change",
-    redrawStation
-  );
-
-
-  /* ==============================
-     CONNECTED ENDS
-  ============================== */
-
-  endSelect.innerHTML = "";
-
-
-  ends.forEach((end, index) => {
-
-    const option =
-      document.createElement("option");
-
-    option.value =
-      end.id || `end-${index}`;
-
-    option.textContent =
-      end.name ||
-      `Connected End ${index + 1}`;
-
-    endSelect.appendChild(option);
-
-  });
-
-
-  function getSelectedEnd() {
-
-    return (
-      ends.find(
-        (end, index) =>
-          (
-            end.id ||
-            `end-${index}`
-          ) === endSelect.value
-      ) ||
-      ends[0] ||
-      null
-    );
-
-  }
-
-
-  function populateLocations() {
-
-    boxSelect.innerHTML = "";
-
-
-    const end =
-      getSelectedEnd();
-
-
-    const locations =
-      Array.isArray(end?.locations)
-        ? end.locations
-        : [];
-
-
-    locations.forEach(
-      (location, index) => {
-
-        const option =
-          document.createElement(
-            "option"
-          );
-
-
-        option.value =
-          location.id ||
-          `location-${index}`;
-
-
-        option.textContent =
-          location.name ||
-          `Location Box ${index + 1}`;
-
-
-        boxSelect.appendChild(
-          option
-        );
-
-      }
-    );
-
-
-    redrawLocation();
-
-  }
-
-
-  function getSelectedLocation() {
-
-    const end =
-      getSelectedEnd();
-
-
-    const locations =
-      Array.isArray(end?.locations)
-        ? end.locations
-        : [];
-
-
-    return (
-      locations.find(
-        (location, index) =>
-          (
-            location.id ||
-            `location-${index}`
-          ) === boxSelect.value
-      ) ||
-      locations[0] ||
-      null
-    );
-
-  }
-
-
-  function redrawLocation() {
-
-    locationHost.innerHTML = "";
-
-
-    const location =
-      getSelectedLocation();
-
-
-    if (!location) {
-      return;
-    }
-
-
-    let rows =
-      Array.isArray(location.rows)
-        ? location.rows
-        : [];
-
-
-    if (
-      rows.length === 0 &&
-      Array.isArray(location.racks)
-    ) {
-
-      rows =
-        location.racks.flatMap(
-          rack =>
-            Array.isArray(rack.rows)
-              ? rack.rows
-              : []
-        );
-
-    }
-
-
-    locationHost.appendChild(
-      createRackSvg({
-        name:
-          location.name ||
-          "Location Box",
-
-        rows:
-          rows
-      })
-    );
-
-  }
-
-
-  endSelect.addEventListener(
-    "change",
-    populateLocations
-  );
-
-
-  boxSelect.addEventListener(
-    "change",
-    redrawLocation
-  );
-
-
-  /* ==============================
-     API EXPECTED BY EXISTING
-     ctr-pdf-generator.js
-  ============================== */
-
-  window.CTR_STATION_CONNECTIONS = {
-    ...(window.CTR_STATION_CONNECTIONS || {}),
-    redraw: redrawStation
-  };
-
-
-  window.CTR_LOCATION_CONNECTIONS = {
-    ...(window.CTR_LOCATION_CONNECTIONS || {}),
-    redraw: redrawLocation
-  };
-
-
-  redrawStation();
-
-  populateLocations();
-
-
-  console.log(
-    "Approved PDF compatibility ready:",
-    {
-      stationRacks: racks.length,
-      connectedEnds: ends.length
-    }
-  );
-
-}
-
-  /* =======================================================
+  /* =====================================================
      INITIALIZE
-  ======================================================= */
+  ===================================================== */
 
-  async function initializeApprovedView() {
+  async function initialize() {
 
-    if (
-      approvedViewState.started
-    ) {
+    if (state.started) {
       return;
     }
 
 
-    approvedViewState.started =
-      true;
+    state.started = true;
 
 
     try {
 
-      setPageStatus(
+      setStatus(
         "Loading approved CTR version..."
       );
 
 
-      readUrlParameters();
+      readParams();
 
 
-      await loadApprovedVersion();
+      const client =
+        await waitForClient();
 
 
-      await loadStationRecord();
-
-
-      if (
-        !approvedViewState.snapshot
-      ) {
+      if (!client) {
 
         throw new Error(
-          "This approved version does not contain a retained CTR snapshot."
+          "Supabase connection is unavailable."
         );
-
       }
 
 
-      renderRecordInformation();
-
-
-      renderApprovedDrawing();
-
-
-      renderApprovedStructure();
-
-      setupApprovedPdfCompatibility();
-
-
-      setPageStatus(
-        ""
+      await loadVersion(
+        client
       );
 
 
+      await loadStation(
+        client
+      );
+
+
+      if (!state.snapshot) {
+
+        throw new Error(
+          "Approved CTR snapshot is not available."
+        );
+      }
+
+
+      renderInformation();
+
+      const drawing = getDrawing();
+      if ([drawing?.stationId,drawing?.station_id,state.snapshot.stationId,state.snapshot.station_id].some(id=>id && id!==state.stationId)) throw new Error("Snapshot station mismatch.");
+      if (!drawing || !window.CTRSHEETS?.readonly(ui.drawing,drawing,"Approved record · Read only",state.station?.station_name)) renderDrawing();
+
+
+      setStatus("");
+
+
       console.log(
-        "Approved CTR snapshot loaded:",
-        {
-          version:
-            approvedViewState.versionRecord,
-
-          station:
-            approvedViewState.stationRecord,
-
-          snapshot:
-            approvedViewState.snapshot
-        }
+        "APPROVED CTR SNAPSHOT LOADED",
+        state
       );
 
     }
@@ -2584,91 +1440,44 @@ function setupApprovedPdfCompatibility() {
     catch (error) {
 
       console.error(
-        "Approved CTR viewer error:",
+        "Approved CTR view error:",
         error
       );
 
 
-      if (
-        approvedViewHeroStatus
-      ) {
+      if (ui.heroStatus) {
 
-        approvedViewHeroStatus.textContent =
+        ui.heroStatus.textContent =
           "● Record Load Failed";
-
       }
 
 
-      setPageStatus(
-        error.message ||
-        "Approved CTR version could not be loaded.",
+      setStatus(
+        error?.message ||
+        "Approved CTR could not be loaded.",
         "error"
       );
 
 
-      if (
-        approvedSnapshotDrawing
-      ) {
+      if (ui.drawing) {
 
-        approvedSnapshotDrawing.innerHTML =
+        ui.drawing.innerHTML =
           `
             <div class="approval-empty">
-
               <strong>
                 Approved CTR could not be loaded
               </strong>
-
               <p>
                 ${escapeHtml(
-                  error.message ||
+                  error?.message ||
                   "Unknown error"
                 )}
               </p>
-
             </div>
           `;
-
       }
-
     }
-
   }
-
-
-  /* =======================================================
-     PAGE START
-
-     Wait for the same role-access initialization used
-     across the CTR application.
-  ======================================================= */
-
-  function startApprovedView() {
-
-    if (
-      approvedViewState.started
-    ) {
-      return;
-    }
-
-
-    if (
-      window.ctrAccess &&
-      !window.ctrAccess.ready
-    ) {
-
-      return;
-    }
-
-
-    initializeApprovedView();
-
-  }
-
-
-  window.addEventListener(
-    "ctr-access-ready",
-    startApprovedView
-  );
 
 
   if (
@@ -2678,244 +1487,14 @@ function setupApprovedPdfCompatibility() {
 
     document.addEventListener(
       "DOMContentLoaded",
-      startApprovedView
+      initialize
     );
 
   }
 
   else {
 
-    startApprovedView();
-
+    initialize();
   }
-
-
-  setTimeout(
-    startApprovedView,
-    500
-  );
-
-
-  setTimeout(
-    startApprovedView,
-    1200
-  );
-
-/* =========================================================
-   SAVE APPROVED CTR PDF TO ARCHIVE
-========================================================= */
-
-async function saveApprovedCtrPdfToArchive() {
-
-  const params =
-    new URLSearchParams(
-      window.location.search
-    );
-
-
-  const stationId =
-    params.get("station");
-
-
-  const versionNumber =
-    Number(
-      params.get("version")
-    );
-
-
-  if (
-    !stationId ||
-    !versionNumber
-  ) {
-
-    throw new Error(
-      "Station or version is missing from URL."
-    );
-
-  }
-
-
-  /* -------------------------------------------------------
-     FIND VERSION RECORD
-  ------------------------------------------------------- */
-
-  const {
-    data: versionRecord,
-    error: versionError
-  } =
-    await supabaseClient
-      .from("ctr_versions")
-      .select(`
-        id,
-        station_id,
-        version_number,
-        pdf_path,
-        status
-      `)
-      .eq(
-        "station_id",
-        stationId
-      )
-      .eq(
-        "version_number",
-        versionNumber
-      )
-      .maybeSingle();
-
-
-  if (versionError) {
-    throw versionError;
-  }
-
-
-  if (!versionRecord) {
-
-    throw new Error(
-      "CTR version record was not found."
-    );
-
-  }
-
-
-  if (versionRecord.pdf_path) {
-
-    console.log(
-      "PDF already archived:",
-      versionRecord.pdf_path
-    );
-
-    return versionRecord.pdf_path;
-
-  }
-
-
-  /* -------------------------------------------------------
-     GENERATE PDF
-  ------------------------------------------------------- */
-
-  await window
-    .CTR_PDF_GENERATOR
-    .generateBlob();
-
-
-  const generated =
-    window
-      .CTR_PDF_GENERATOR
-      .getLastGenerated();
-
-
-  const blob =
-    generated?.blob;
-
-
-  if (!(blob instanceof Blob)) {
-
-    throw new Error(
-      "Generated PDF Blob is unavailable."
-    );
-
-  }
-
-
-  /* -------------------------------------------------------
-     STORAGE PATH
-
-     Immutable path:
-     station / version / version-record-id
-  ------------------------------------------------------- */
-
-  const storagePath =
-    `approved/${stationId}/V${versionNumber}/${versionRecord.id}.pdf`;
-
-
-  /* -------------------------------------------------------
-     UPLOAD PRIVATE PDF
-  ------------------------------------------------------- */
-
-  const {
-    error: uploadError
-  } =
-    await supabaseClient
-      .storage
-      .from(
-        "ctr-workflow-documents"
-      )
-      .upload(
-        storagePath,
-        blob,
-        {
-          contentType:
-            "application/pdf",
-
-          cacheControl:
-            "3600",
-
-          upsert:
-            false
-        }
-      );
-
-
-  if (uploadError) {
-
-    throw uploadError;
-
-  }
-
-
-  /* -------------------------------------------------------
-     LINK PDF WITH CTR VERSION
-  ------------------------------------------------------- */
-
-  const {
-    error: updateError
-  } =
-    await supabaseClient
-      .from(
-        "ctr_versions"
-      )
-      .update({
-        pdf_path:
-          storagePath
-      })
-      .eq(
-        "id",
-        versionRecord.id
-      );
-
-
-  if (updateError) {
-
-    throw updateError;
-
-  }
-
-
-  console.log(
-    "APPROVED PDF ARCHIVED:",
-    {
-      version:
-        `V${versionNumber}`,
-
-      path:
-        storagePath,
-
-      size:
-        blob.size
-    }
-  );
-
-
-  return storagePath;
-
-}
-
-
-/* =========================================================
-   EXPOSE ARCHIVE ACTION
-========================================================= */
-
-window.saveApprovedCtrPdfToArchive =
-  saveApprovedCtrPdfToArchive;
 
 })();

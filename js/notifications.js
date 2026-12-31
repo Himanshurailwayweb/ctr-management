@@ -133,6 +133,36 @@
 
 
     style.textContent = `
+      /* Compact activity register presentation. */
+      .notification-summary-card {
+        border-radius: 10px; padding: 16px 18px;
+        border-color: #dbe3eb;
+        box-shadow: 0 2px 6px rgba(23,62,110,.035);
+      }
+      .activity-toolbar { flex-wrap: wrap; border-radius: 10px; }
+      .activity-filter-group { flex-wrap: wrap; }
+      .activity-search { min-width: 0; }
+      .activity-filter-btn, .activity-toolbar-actions button {
+        border-radius: 7px; font-size: 11px;
+      }
+      .ctr-activity-register .ctr-register-day td {
+        background: #edf2f7; color: #39536e;
+        padding: 9px 12px; font-size: 11px;
+        font-weight: 700; letter-spacing: .25px;
+        border-right: 0;
+      }
+      .ctr-activity-register .ctr-register-category {
+        display: block; margin-top: 4px;
+        font-size: 10px; font-weight: 500; color: #60788e;
+      }
+      .ctr-activity-register .ctr-register-category[data-category="APPROVAL"],
+      .ctr-activity-register .ctr-register-category[data-category="SIGN"] {
+        color: #28634b;
+      }
+      .ctr-activity-register-wrap:focus-visible {
+        outline: 2px solid #32679c; outline-offset: 2px;
+      }
+
 
       /* ===================================================
          REGISTER
@@ -3124,6 +3154,32 @@
      RENDER REGISTER
   ========================================================= */
 
+  function activityTimestamp(record) {
+    const time = Date.parse(record.audit_created_at || record.notification_created_at || "");
+    return Number.isFinite(time) ? time : -8640000000000000;
+  }
+
+  function activityDay(record) {
+    const timestamp = activityTimestamp(record);
+    if (timestamp === -8640000000000000) {
+      return {key: "unknown", label: "Date unavailable"};
+    }
+    const date = new Date(timestamp);
+    const dayKey = value => [value.getFullYear(), value.getMonth(), value.getDate()].join("-");
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const key = dayKey(date);
+    const label = date.toLocaleDateString("en-IN", {
+      day: "numeric", month: "short", year: "numeric"
+    });
+    return {
+      key,
+      label: key === dayKey(today) ? "Today · " + label :
+        key === dayKey(yesterday) ? "Yesterday · " + label : label
+    };
+  }
+
   function renderRegister() {
 
     if (!activityList) {
@@ -3133,8 +3189,13 @@
     }
 
 
-    const records =
-      getVisibleRecords();
+    const records = getVisibleRecords().slice().sort((a, b) =>
+      activityTimestamp(b) - activityTimestamp(a)
+    );
+    let previousDay = null;
+    filterGroup?.querySelectorAll("[data-activity-filter]").forEach(button => {
+      button.setAttribute("aria-pressed", String(button.dataset.activityFilter === activeFilter));
+    });
 
 
     activityList.innerHTML =
@@ -3165,6 +3226,10 @@
         "ctr-activity-register-wrap"
       );
 
+
+    wrapper.tabIndex = 0;
+    wrapper.setAttribute("role", "region");
+    wrapper.setAttribute("aria-label", "Activity register, scroll horizontally if needed");
 
     const table =
       createElement(
@@ -3232,6 +3297,16 @@
 
         const serial =
           index + 1;
+
+        const day = activityDay(record);
+        if (day.key !== previousDay) {
+          previousDay = day.key;
+          const groupRow = createElement("tr", "ctr-register-day");
+          const groupCell = createElement("td", "", day.label);
+          groupCell.colSpan = 8;
+          groupRow.appendChild(groupCell);
+          tbody.appendChild(groupRow);
+        }
 
 
         /* -------------------------------------------------
@@ -3324,6 +3399,18 @@
           )
         );
 
+
+        const categoryLabels = {
+          CTR: "CTR records", ALTERATION: "Alterations",
+          APPROVAL: "Approval", SIGN: "Digital signing",
+          ACCESS: "User & role", OTHER: "System activity"
+        };
+        const categoryLabel = createElement(
+          "span", "ctr-register-category",
+          categoryLabels[record.category] || "System activity"
+        );
+        categoryLabel.dataset.category = record.category || "OTHER";
+        row.lastElementChild.appendChild(categoryLabel);
 
         /* -------------------------------------------------
            STATUS

@@ -1,6 +1,17 @@
 /* =========================================================
    CTR MANAGEMENT SYSTEM
    ALTERATION MANAGEMENT
+
+   COMPLETE STABLE REPLACEMENT
+
+   DATABASE:
+   - stations
+   - ctr_versions
+   - alterations
+
+   RPC:
+   - create_ctr_alteration_draft
+   - submit_ctr_alteration
 ========================================================= */
 
 (() => {
@@ -12,7 +23,7 @@
      STATE
   ===================================================== */
 
-  const alterationState = {
+  const state = {
 
     stations: [],
 
@@ -21,6 +32,8 @@
     alterations: [],
 
     user: null,
+
+    loading: false,
 
     started: false
 
@@ -36,27 +49,22 @@
     return String(
       value ?? ""
     )
-
       .replaceAll(
         "&",
         "&amp;"
       )
-
       .replaceAll(
         "<",
         "&lt;"
       )
-
       .replaceAll(
         ">",
         "&gt;"
       )
-
       .replaceAll(
         '"',
         "&quot;"
       )
-
       .replaceAll(
         "'",
         "&#039;"
@@ -68,7 +76,9 @@
   function formatDate(value) {
 
     if (!value) {
+
       return "—";
+
     }
 
 
@@ -90,21 +100,49 @@
     return date.toLocaleString(
       "en-IN",
       {
-        day:
-          "2-digit",
-
-        month:
-          "short",
-
-        year:
-          "numeric",
-
-        hour:
-          "2-digit",
-
-        minute:
-          "2-digit"
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
       }
+    );
+
+  }
+
+
+  function statusLabel(status) {
+
+    const labels = {
+
+      DRAFT:
+        "Draft",
+
+      SUBMITTED:
+        "Submitted",
+
+      UNDER_REVIEW:
+        "Under Review",
+
+      APPROVED:
+        "Approved",
+
+      RETURNED_FOR_CORRECTION:
+        "Returned for Correction",
+
+      FINALIZED:
+        "Finalized"
+
+    };
+
+
+    return (
+      labels[
+        String(status || "")
+          .toUpperCase()
+      ] ||
+      status ||
+      "—"
     );
 
   }
@@ -114,13 +152,30 @@
     stationId
   ) {
 
-    return alterationState
-      .stations
-      .find(
+    return (
+      state.stations.find(
         station =>
           station.id ===
           stationId
-      );
+      ) ||
+      null
+    );
+
+  }
+
+
+  function getVersion(
+    versionId
+  ) {
+
+    return (
+      state.versions.find(
+        version =>
+          version.id ===
+          versionId
+      ) ||
+      null
+    );
 
   }
 
@@ -129,80 +184,107 @@
     stationId
   ) {
 
-    return alterationState
-      .versions
+    return (
+      state.versions
 
-      .filter(
-        version =>
+        .filter(
+          version =>
+            version.station_id ===
+              stationId &&
+            version.status ===
+              "APPROVED"
+        )
 
-          version.station_id ===
-            stationId
+        .sort(
+          (
+            a,
+            b
+          ) =>
+            Number(
+              b.version_number
+            ) -
+            Number(
+              a.version_number
+            )
+        )[0] ||
+      null
+    );
 
-          &&
+  }
 
-          version.status ===
-            "APPROVED"
-      )
 
-      .sort(
-        (
-          a,
-          b
-        ) =>
+  function getApprovedStations() {
 
-          Number(
-            b.version_number
+    return state.stations.filter(
+      station =>
+        Boolean(
+          getLatestApprovedVersion(
+            station.id
           )
-
-          -
-
-          Number(
-            a.version_number
-          )
-      )[0] || null;
+        )
+    );
 
   }
 
 
   /* =====================================================
-     PAGE CARDS
+     REMOVE UNNECESSARY WORKFLOW EXPLANATION
   ===================================================== */
 
-  function findModuleCard(
-    heading
-  ) {
+  function cleanupPage() {
 
-    return Array.from(
-      document.querySelectorAll(
-        ".module-card"
+    document
+      .querySelectorAll(
+        ".workflow-section"
       )
-    )
-
-      .find(
-        card =>
-
-          card
-            .querySelector(
-              "h3"
-            )
-            ?.textContent
-            ?.trim() ===
-          heading
+      .forEach(
+        element =>
+          element.remove()
       );
 
-  }
+
+    document
+      .querySelectorAll(
+        ".station-info-note"
+      )
+      .forEach(
+        element => {
+
+          const text =
+            element.textContent
+              ?.toLowerCase() ||
+            "";
 
 
-  function getCardButton(
-    heading
-  ) {
+          if (
+            text.includes(
+              "initial ctr data-entry"
+            ) ||
+            text.includes(
+              "workflow remains"
+            )
+          ) {
 
-    return findModuleCard(
-      heading
-    )
-      ?.querySelector(
-        "button"
-      ) || null;
+            element.remove();
+
+          }
+
+        }
+      );
+
+
+    const heroStatus =
+      document.querySelector(
+        ".ctr-hero .hero-status strong"
+      );
+
+
+    if (heroStatus) {
+
+      heroStatus.textContent =
+        "● Station-wise Records";
+
+    }
 
   }
 
@@ -220,7 +302,9 @@
 
 
     if (element) {
+
       return element;
+
     }
 
 
@@ -234,24 +318,27 @@
       "alterationPageStatus";
 
 
-    element.style.cssText = `
-      margin: 0 0 18px;
-      padding: 12px 14px;
-      border: 1px solid #d3dde7;
-      background: #f8fafc;
-      color: #526b82;
-      font-size: 12px;
-      display: none;
-    `;
+    element.style.cssText =
+      `
+        margin:0 0 18px;
+        padding:12px 14px;
+        border:1px solid #d3dde7;
+        background:#f8fafc;
+        color:#526b82;
+        font-size:12px;
+        display:none;
+      `;
 
 
-    document
-      .querySelector(
+    const heading =
+      document.querySelector(
         ".module-heading"
-      )
-      ?.after(
-        element
       );
+
+
+    heading?.after(
+      element
+    );
 
 
     return element;
@@ -276,52 +363,28 @@
       message;
 
 
-    if (
-      type ===
-      "error"
-    ) {
-
-      element.style.background =
-        "#fff4f4";
-
-      element.style.borderColor =
-        "#dfbcbc";
-
-      element.style.color =
-        "#8a3434";
-
-      return;
-
-    }
-
-
-    if (
-      type ===
-      "success"
-    ) {
-
-      element.style.background =
-        "#f3f8f4";
-
-      element.style.borderColor =
-        "#bfd6c3";
-
-      element.style.color =
-        "#356345";
-
-      return;
-
-    }
-
-
     element.style.background =
-      "#f8fafc";
+      type === "error"
+        ? "#fff4f4"
+        : type === "success"
+          ? "#f3f8f4"
+          : "#f8fafc";
+
 
     element.style.borderColor =
-      "#d3dde7";
+      type === "error"
+        ? "#dfbcbc"
+        : type === "success"
+          ? "#bfd6c3"
+          : "#d3dde7";
+
 
     element.style.color =
-      "#526b82";
+      type === "error"
+        ? "#8a3434"
+        : type === "success"
+          ? "#356345"
+          : "#526b82";
 
   }
 
@@ -348,7 +411,7 @@
      LOAD DATA
   ===================================================== */
 
-  async function loadAlterationData() {
+  async function loadData() {
 
     const sessionResult =
       await supabaseClient
@@ -356,16 +419,15 @@
         .getSession();
 
 
-    alterationState.user =
+    state.user =
       sessionResult
         ?.data
         ?.session
-        ?.user || null;
+        ?.user ||
+      null;
 
 
-    if (
-      !alterationState.user
-    ) {
+    if (!state.user) {
 
       throw new Error(
         "Login session is unavailable."
@@ -379,7 +441,6 @@
       versionsResult,
       alterationsResult
     ] =
-
       await Promise.all([
 
         supabaseClient
@@ -403,8 +464,7 @@
           .order(
             "station_name",
             {
-              ascending:
-                true
+              ascending: true
             }
           ),
 
@@ -431,8 +491,7 @@
           .order(
             "version_number",
             {
-              ascending:
-                false
+              ascending: false
             }
           ),
 
@@ -461,8 +520,7 @@
           .order(
             "created_at",
             {
-              ascending:
-                false
+              ascending: false
             }
           )
 
@@ -496,262 +554,72 @@
     }
 
 
-    alterationState.stations =
-      stationsResult.data || [];
+    state.stations =
+      stationsResult.data ||
+      [];
 
 
-    alterationState.versions =
-      versionsResult.data || [];
+    state.versions =
+      versionsResult.data ||
+      [];
 
 
-    alterationState.alterations =
-      alterationsResult.data || [];
-
-  }
-
-
-  /* =====================================================
-     APPROVED STATIONS
-  ===================================================== */
-
-  function getApprovedStations() {
-
-    return alterationState
-      .stations
-      .filter(
-        station =>
-
-          Boolean(
-            getLatestApprovedVersion(
-              station.id
-            )
-          )
-      );
+    state.alterations =
+      alterationsResult.data ||
+      [];
 
   }
 
 
   /* =====================================================
-     UPDATE CARDS
+     MODULE CARD HELPERS
   ===================================================== */
 
-  function updateCards() {
+  function findCard(
+    heading
+  ) {
 
-    const approvedStations =
-      getApprovedStations();
-
-
-    const createButton =
-      getCardButton(
-        "Create CTR Alteration"
-      );
-
-
-    if (
-      createButton
-    ) {
-
-      if (
-        approvedStations.length >
-        0
-      ) {
-
-        createButton.disabled =
-          false;
-
-        createButton.textContent =
-          "Create Alteration";
-
-        createButton.onclick =
-          openCreateDialog;
-
-      }
-
-      else {
-
-        createButton.disabled =
-          true;
-
-        createButton.textContent =
-          "Available After Initial CTR";
-
-      }
-
-    }
-
-
-
-    const submitted =
-      alterationState
-        .alterations
-        .filter(
-          record =>
-
-            [
-              "SUBMITTED",
-              "UNDER_REVIEW",
-              "APPROVED"
-            ]
-              .includes(
-                record.status
+    return (
+      Array.from(
+        document.querySelectorAll(
+          ".module-card"
+        )
+      )
+        .find(
+          card =>
+            card
+              .querySelector(
+                "h3"
               )
-        );
+              ?.textContent
+              ?.trim() ===
+            heading
+        ) ||
+      null
+    );
+
+  }
 
 
-    const submittedButton =
-      getCardButton(
-        "Submitted Alterations"
-      );
+  function getCardButton(
+    heading
+  ) {
 
-
-    if (
-      submittedButton
-    ) {
-
-      submittedButton.textContent =
-        submitted.length
-
-          ? `View ${submitted.length} Request${
-              submitted.length === 1
-                ? ""
-                : "s"
-            }`
-
-          : "No Requests Yet";
-
-
-      submittedButton.disabled =
-        submitted.length ===
-        0;
-
-
-      if (
-        submitted.length
-      ) {
-
-        submittedButton.onclick =
-          () =>
-            showFilteredRecords(
-              [
-                "SUBMITTED",
-                "UNDER_REVIEW",
-                "APPROVED"
-              ]
-            );
-
-      }
-
-    }
-
-
-
-    const returned =
-      alterationState
-        .alterations
-        .filter(
-          record =>
-
-            record.status ===
-              "RETURNED_FOR_CORRECTION"
-        );
-
-
-    const returnedButton =
-      getCardButton(
-        "Returned for Correction"
-      );
-
-
-    if (
-      returnedButton
-    ) {
-
-      returnedButton.textContent =
-        returned.length
-
-          ? `View ${returned.length} Returned`
-
-          : "No Returned Requests";
-
-
-      returnedButton.disabled =
-        returned.length ===
-        0;
-
-
-      if (
-        returned.length
-      ) {
-
-        returnedButton.onclick =
-          () =>
-            showFilteredRecords(
-              [
-                "RETURNED_FOR_CORRECTION"
-              ]
-            );
-
-      }
-
-    }
-
-
-
-    const finalized =
-      alterationState
-        .alterations
-        .filter(
-          record =>
-
-            record.status ===
-              "FINALIZED"
-        );
-
-
-    const finalizedButton =
-      getCardButton(
-        "Finalized Alterations"
-      );
-
-
-    if (
-      finalizedButton
-    ) {
-
-      finalizedButton.textContent =
-        finalized.length
-
-          ? `View ${finalized.length} Finalized`
-
-          : "No Finalized Records";
-
-
-      finalizedButton.disabled =
-        finalized.length ===
-        0;
-
-
-      if (
-        finalized.length
-      ) {
-
-        finalizedButton.onclick =
-          () =>
-            showFilteredRecords(
-              [
-                "FINALIZED"
-              ]
-            );
-
-      }
-
-    }
+    return (
+      findCard(
+        heading
+      )
+        ?.querySelector(
+          "button"
+        ) ||
+      null
+    );
 
   }
 
 
   /* =====================================================
-     CREATE ALTERATION DIALOG
+     CREATE DIALOG
   ===================================================== */
 
   function ensureCreateDialog() {
@@ -763,219 +631,10 @@
 
 
     if (dialog) {
+
       return dialog;
+
     }
-
-
-    const style =
-      document.createElement(
-        "style"
-      );
-
-
-    style.textContent = `
-
-      #createAlterationDialog {
-        width:
-          min(
-            620px,
-            calc(100vw - 30px)
-          );
-
-        padding: 0;
-
-        border:
-          1px solid #bccbd8;
-
-        border-radius:
-          4px;
-
-        background:
-          #ffffff;
-
-        box-shadow:
-          0 20px 60px
-          rgba(24, 54, 83, 0.22);
-      }
-
-
-      #createAlterationDialog::backdrop {
-        background:
-          rgba(19, 39, 59, 0.42);
-      }
-
-
-      .alteration-dialog-head {
-        padding:
-          17px 18px;
-
-        border-bottom:
-          1px solid #d9e1e8;
-
-        background:
-          #f4f7fa;
-      }
-
-
-      .alteration-dialog-head strong {
-        display: block;
-
-        color:
-          #173e6e;
-
-        font-size:
-          15px;
-      }
-
-
-      .alteration-dialog-head span {
-        display: block;
-
-        margin-top:
-          5px;
-
-        color:
-          #718294;
-
-        font-size:
-          11px;
-      }
-
-
-      .alteration-dialog-body {
-        display: grid;
-
-        gap:
-          14px;
-
-        padding:
-          18px;
-      }
-
-
-      .alteration-dialog-field label {
-        display: block;
-
-        margin-bottom:
-          6px;
-
-        color:
-          #415f78;
-
-        font-size:
-          10px;
-
-        font-weight:
-          700;
-      }
-
-
-      .alteration-dialog-field input,
-      .alteration-dialog-field select,
-      .alteration-dialog-field textarea {
-        width:
-          100%;
-
-        box-sizing:
-          border-box;
-
-        padding:
-          10px;
-
-        border:
-          1px solid #c6d3df;
-
-        border-radius:
-          3px;
-
-        background:
-          #ffffff;
-
-        color:
-          #294967;
-
-        font:
-          inherit;
-
-        font-size:
-          11px;
-
-        outline:
-          none;
-      }
-
-
-      .alteration-dialog-field textarea {
-        min-height:
-          85px;
-
-        resize:
-          vertical;
-      }
-
-
-      .alteration-dialog-actions {
-        display:
-          flex;
-
-        justify-content:
-          flex-end;
-
-        gap:
-          8px;
-
-        padding:
-          0 18px 18px;
-      }
-
-
-      .alteration-dialog-actions button {
-        min-height:
-          36px;
-
-        padding:
-          0 14px;
-
-        border:
-          1px solid #bdcad6;
-
-        border-radius:
-          3px;
-
-        background:
-          #ffffff;
-
-        color:
-          #173e6e;
-
-        font-size:
-          10px;
-
-        font-weight:
-          700;
-
-        cursor:
-          pointer;
-      }
-
-
-      #saveAlterationDraft {
-        border-color:
-          #345f89;
-
-        background:
-          #173e6e;
-
-        color:
-          #ffffff;
-      }
-
-    `;
-
-
-    document.head.appendChild(
-      style
-    );
 
 
     dialog =
@@ -988,50 +647,98 @@
       "createAlterationDialog";
 
 
-    dialog.innerHTML = `
-
-      <div class="alteration-dialog-head">
-
-        <strong>
-          Create CTR Alteration
-        </strong>
-
-        <span>
-          A controlled copy of the latest approved CTR will be created.
-        </span>
-
-      </div>
+    dialog.style.cssText =
+      `
+        width:min(620px,calc(100vw - 30px));
+        padding:0;
+        border:1px solid #bccbd8;
+        border-radius:6px;
+        background:#ffffff;
+        box-shadow:0 20px 60px rgba(24,54,83,.22);
+      `;
 
 
-      <div class="alteration-dialog-body">
+    dialog.innerHTML =
+      `
+        <div
+          style="
+            padding:17px 18px;
+            border-bottom:1px solid #d9e1e8;
+            background:#f4f7fa;
+          "
+        >
 
+          <strong
+            style="
+              display:block;
+              color:#173e6e;
+              font-size:16px;
+            "
+          >
+            Create CTR Alteration
+          </strong>
 
-        <div class="alteration-dialog-field">
-
-          <label for="alterationStation">
-            Station
-          </label>
-
-          <select id="alterationStation"></select>
+          <span
+            style="
+              display:block;
+              margin-top:5px;
+              color:#718294;
+              font-size:11px;
+            "
+          >
+            Start from the latest approved CTR version.
+          </span>
 
         </div>
 
 
-        <div
-          id="alterationBaseVersionInfo"
-          style="
-            padding:10px 12px;
-            border:1px solid #d7e0e8;
-            background:#f7f9fb;
-            color:#526b82;
-            font-size:11px;
-          "
-        ></div>
+        <div style="padding:18px;">
+
+          <label
+            style="
+              display:block;
+              margin-bottom:6px;
+              font-size:11px;
+              font-weight:700;
+              color:#294967;
+            "
+          >
+            Station
+          </label>
+
+          <select
+            id="alterationStation"
+            style="
+              width:100%;
+              min-height:40px;
+              margin-bottom:12px;
+              border:1px solid #cbd5e1;
+            "
+          ></select>
 
 
-        <div class="alteration-dialog-field">
+          <div
+            id="alterationBaseVersionInfo"
+            style="
+              margin-bottom:14px;
+              padding:10px 12px;
+              border:1px solid #d7e0e8;
+              background:#f7f9fb;
+              color:#526b82;
+              font-size:11px;
+            "
+          ></div>
 
-          <label for="alterationTitle">
+
+          <label
+            style="
+              display:block;
+              margin-bottom:6px;
+              font-size:11px;
+              font-weight:700;
+              color:#294967;
+            "
+          >
             Alteration Title
           </label>
 
@@ -1040,62 +747,100 @@
             type="text"
             maxlength="150"
             placeholder="Example: Modification in K1 conductor details"
+            style="
+              width:100%;
+              min-height:40px;
+              box-sizing:border-box;
+              margin-bottom:12px;
+              border:1px solid #cbd5e1;
+              padding:0 10px;
+            "
           >
 
-        </div>
 
-
-        <div class="alteration-dialog-field">
-
-          <label for="alterationReason">
+          <label
+            style="
+              display:block;
+              margin-bottom:6px;
+              font-size:11px;
+              font-weight:700;
+              color:#294967;
+            "
+          >
             Reason
           </label>
 
           <textarea
             id="alterationReason"
-            placeholder="Why is this CTR alteration required?"
+            placeholder="Reason for this alteration"
+            style="
+              width:100%;
+              min-height:80px;
+              box-sizing:border-box;
+              margin-bottom:12px;
+              border:1px solid #cbd5e1;
+              padding:10px;
+            "
           ></textarea>
 
-        </div>
 
-
-        <div class="alteration-dialog-field">
-
-          <label for="alterationSummary">
+          <label
+            style="
+              display:block;
+              margin-bottom:6px;
+              font-size:11px;
+              font-weight:700;
+              color:#294967;
+            "
+          >
             Proposed Change Summary
           </label>
 
           <textarea
             id="alterationSummary"
-            placeholder="Briefly describe the proposed CTR modification."
+            placeholder="Briefly describe the proposed CTR changes"
+            style="
+              width:100%;
+              min-height:90px;
+              box-sizing:border-box;
+              border:1px solid #cbd5e1;
+              padding:10px;
+            "
           ></textarea>
 
         </div>
 
 
-      </div>
-
-
-      <div class="alteration-dialog-actions">
-
-        <button
-          type="button"
-          id="cancelAlterationDialog"
+        <div
+          style="
+            display:flex;
+            justify-content:flex-end;
+            gap:8px;
+            padding:0 18px 18px;
+          "
         >
-          Cancel
-        </button>
 
+          <button
+            type="button"
+            id="cancelAlterationDialog"
+          >
+            Cancel
+          </button>
 
-        <button
-          type="button"
-          id="saveAlterationDraft"
-        >
-          Create Draft
-        </button>
+          <button
+            type="button"
+            id="saveAlterationDraft"
+            style="
+              background:#173e6e;
+              color:#ffffff;
+              border:1px solid #173e6e;
+            "
+          >
+            Create Draft
+          </button>
 
-      </div>
-
-    `;
+        </div>
+      `;
 
 
     document.body.appendChild(
@@ -1103,32 +848,32 @@
     );
 
 
-    document
-      .getElementById(
-        "cancelAlterationDialog"
+    dialog
+      .querySelector(
+        "#cancelAlterationDialog"
       )
-      ?.addEventListener(
+      .addEventListener(
         "click",
         () =>
           dialog.close()
       );
 
 
-    document
-      .getElementById(
-        "alterationStation"
+    dialog
+      .querySelector(
+        "#alterationStation"
       )
-      ?.addEventListener(
+      .addEventListener(
         "change",
-        updateDialogBaseVersion
+        updateBaseVersionInfo
       );
 
 
-    document
-      .getElementById(
-        "saveAlterationDraft"
+    dialog
+      .querySelector(
+        "#saveAlterationDraft"
       )
-      ?.addEventListener(
+      .addEventListener(
         "click",
         createAlterationDraft
       );
@@ -1139,7 +884,7 @@
   }
 
 
-  function updateDialogBaseVersion() {
+  function updateBaseVersionInfo() {
 
     const stationId =
       document
@@ -1149,7 +894,13 @@
         ?.value;
 
 
-    const version =
+    const station =
+      getStation(
+        stationId
+      );
+
+
+    const baseVersion =
       getLatestApprovedVersion(
         stationId
       );
@@ -1161,9 +912,7 @@
       );
 
 
-    if (
-      !info
-    ) {
+    if (!info) {
 
       return;
 
@@ -1171,45 +920,105 @@
 
 
     if (
-      !version
+      !station ||
+      !baseVersion
     ) {
 
       info.textContent =
-        "No approved CTR version available.";
+        "No approved CTR version is available for this station.";
 
       return;
 
     }
 
 
-    info.textContent =
-      `Base CTR: ${
-        version.version_label ||
-        `V${version.version_number}`
-      } • Approved ${formatDate(
-        version.finalized_at
-      )}`;
+    const label =
+      baseVersion.version_label ||
+      (
+        baseVersion.version_number
+          ? `V${baseVersion.version_number}`
+          : "Approved Version"
+      );
+
+
+    info.innerHTML =
+      `
+        <strong>
+          ${escapeHtml(
+            station.station_name
+          )}
+          (${escapeHtml(
+            station.station_code
+          )})
+        </strong>
+
+        <br>
+
+        Base CTR:
+        ${escapeHtml(label)}
+      `;
 
   }
 
 
-  function openCreateDialog() {
+  /* =====================================================
+     OPEN CREATE ALTERATION DIALOG
 
-    const dialog =
-      ensureCreateDialog();
+     Can be opened:
+     1. Directly from Alterations page
+     2. From Station → Modify CTR
+  ===================================================== */
 
+  function openCreateDialog(
+    preferredStationId = null
+  ) {
 
-    const stationSelect =
-      document.getElementById(
-        "alterationStation"
-      );
+    /*
+       onclick may send a MouseEvent automatically.
+
+       Only accept a real station-id string.
+    */
+
+    if (
+      typeof preferredStationId !==
+      "string"
+    ) {
+
+      preferredStationId =
+        null;
+
+    }
 
 
     const approvedStations =
       getApprovedStations();
 
 
-    stationSelect.innerHTML =
+    if (
+      approvedStations.length ===
+      0
+    ) {
+
+      alert(
+        "No station has an approved CTR available for alteration."
+      );
+
+      return;
+
+    }
+
+
+    const dialog =
+      ensureCreateDialog();
+
+
+    const select =
+      dialog.querySelector(
+        "#alterationStation"
+      );
+
+
+    select.innerHTML =
       approvedStations
         .map(
           station => {
@@ -1220,8 +1029,16 @@
               );
 
 
-            return `
+            const versionLabel =
+              version?.version_label ||
+              (
+                version?.version_number
+                  ? `V${version.version_number}`
+                  : "Approved CTR"
+              );
 
+
+            return `
               <option
                 value="${escapeHtml(
                   station.id
@@ -1233,14 +1050,10 @@
                 (${escapeHtml(
                   station.station_code
                 )})
-                —
-                ${escapeHtml(
-                  version?.version_label ||
-                  `V${version?.version_number}`
+                — ${escapeHtml(
+                  versionLabel
                 )}
-
               </option>
-
             `;
 
           }
@@ -1248,28 +1061,67 @@
         .join("");
 
 
-    document
-      .getElementById(
-        "alterationTitle"
+    /* =====================================================
+       PRESELECT STATION FROM STATION PAGE
+    ===================================================== */
+
+    if (
+      preferredStationId &&
+      select
+    ) {
+
+      const stationExists =
+        Array
+          .from(
+            select.options
+          )
+          .some(
+            function (option) {
+
+              return (
+                option.value ===
+                preferredStationId
+              );
+
+            }
+          );
+
+
+      if (stationExists) {
+
+        select.value =
+          preferredStationId;
+
+      }
+
+    }
+
+
+    dialog
+      .querySelector(
+        "#alterationTitle"
       )
-      .value = "";
+      .value =
+        "";
 
 
-    document
-      .getElementById(
-        "alterationReason"
+    dialog
+      .querySelector(
+        "#alterationReason"
       )
-      .value = "";
+      .value =
+        "";
 
 
-    document
-      .getElementById(
-        "alterationSummary"
+    dialog
+      .querySelector(
+        "#alterationSummary"
       )
-      .value = "";
+      .value =
+        "";
 
 
-    updateDialogBaseVersion();
+    updateBaseVersionInfo();
 
 
     dialog.showModal();
@@ -1278,7 +1130,7 @@
 
 
   /* =====================================================
-     CREATE DATABASE ALTERATION
+     CREATE DRAFT
   ===================================================== */
 
   async function createAlterationDraft() {
@@ -1334,10 +1186,34 @@
     }
 
 
+    const baseVersion =
+      getLatestApprovedVersion(
+        stationId
+      );
+
+
+    if (!baseVersion) {
+
+      alert(
+        "Latest approved CTR version could not be found."
+      );
+
+      return;
+
+    }
+
+
     const button =
       document.getElementById(
         "saveAlterationDraft"
       );
+
+
+    if (!button) {
+
+      return;
+
+    }
 
 
     button.disabled =
@@ -1350,11 +1226,15 @@
 
     try {
 
+      showStatus(
+        "Creating alteration draft..."
+      );
+
+
       const {
         data,
         error
       } =
-
         await supabaseClient
           .rpc(
             "create_ctr_alteration_draft",
@@ -1376,15 +1256,22 @@
           );
 
 
-      if (
-        error
-      ) {
+      if (error) {
 
         throw error;
 
       }
 
 
+      // The RPC creates a separate working copy. Never seed an existing draft again.
+      if(typeof data==="string" && data.trim()){
+        const url=new URL("station.html",window.location.href);
+        url.searchParams.set("id",stationId);
+        url.searchParams.set("alteration",data);
+        url.searchParams.set("mode","alteration");
+        window.location.href=url.toString();
+        return;
+      }
       document
         .getElementById(
           "createAlterationDialog"
@@ -1392,20 +1279,27 @@
         ?.close();
 
 
-      showStatus(
-        `Alteration draft created successfully. Alteration ID: ${data}`,
-        "success"
-      );
-
-
-      await loadAlterationData();
+      await loadData();
 
 
       updateCards();
 
 
-      renderAlterationRecords();
+      renderRecords(
+        state.alterations
+      );
 
+
+      showStatus(
+        "Alteration draft created successfully.",
+        "success"
+      );
+
+
+      console.log(
+        "ALTERATION CREATED:",
+        data
+      );
 
     }
 
@@ -1417,9 +1311,10 @@
       );
 
 
-      alert(
-        error.message ||
-        "Alteration draft could not be created."
+      showStatus(
+        error?.message ||
+        "Alteration draft could not be created.",
+        "error"
       );
 
     }
@@ -1437,18 +1332,24 @@
 
   }
 
+
   /* =====================================================
-   SUBMIT ALTERATION FOR APPROVAL
+     SUBMIT
+  ===================================================== */
+
+ /* =====================================================
+   OPEN ALTERATION FOR FINAL SUBMISSION
 ===================================================== */
 
-async function submitAlterationForApproval(
+function submitAlteration(
   alterationId
 ) {
 
   const record =
-    alterationState.alterations.find(
+    state.alterations.find(
       item =>
-        item.id === alterationId
+        item.id ===
+        alterationId
     );
 
 
@@ -1473,7 +1374,7 @@ async function submitAlterationForApproval(
   ) {
 
     alert(
-      "This alteration is no longer available for submission."
+      "This alteration cannot be submitted in its current state."
     );
 
     return;
@@ -1481,96 +1382,74 @@ async function submitAlterationForApproval(
   }
 
 
-  const confirmed =
-    window.confirm(
-      "Submit this CTR Alteration for officer approval?\n\nAfter submission, the draft will become read-only unless it is returned for correction."
-    );
-
-
-  if (!confirmed) {
-    return;
-  }
-
-
-  try {
-
-    showStatus(
-      "Submitting CTR alteration for approval..."
-    );
-
-
-    const {
-      data,
-      error
-    } =
-      await supabaseClient.rpc(
-        "submit_ctr_alteration",
-        {
-          p_alteration_id:
-            alterationId
-        }
-      );
-
-
-    if (error) {
-      throw error;
-    }
-
-
-    showStatus(
-      "CTR Alteration submitted for approval successfully.",
-      "success"
-    );
-
-
-    await loadAlterationData();
-
-    updateCards();
-
-    renderAlterationRecords();
-
-
-    console.log(
-      "ALTERATION SUBMITTED:",
-      data
-    );
-
-  }
-
-  catch (error) {
-
-    console.error(
-      "Submit alteration error:",
-      error
-    );
-
-
-    showStatus(
-      error?.message ||
-      "CTR Alteration could not be submitted.",
-      "error"
-    );
-
+  if (
+    !record.station_id
+  ) {
 
     alert(
-      error?.message ||
-      "CTR Alteration could not be submitted."
+      "Station information is missing for this alteration."
     );
 
+    return;
+
   }
+
+
+  /*
+     IMPORTANT:
+
+     Do NOT submit directly from alterations.html.
+
+     The alteration drawing must first open on station.html
+     so that:
+
+     1. Latest alteration data is saved
+     2. CTR PDF is generated
+     3. PDF is uploaded
+     4. PDF is registered with workflow
+     5. Creator forwards WITHOUT DSC
+     6. Review Officer DSC chain starts
+  */
+
+  const target =
+    new URL(
+      "station.html",
+      window.location.href
+    );
+
+
+  target.searchParams.set(
+    "id",
+    record.station_id
+  );
+
+
+  target.searchParams.set(
+    "alteration",
+    record.id
+  );
+
+
+  target.searchParams.set(
+    "mode",
+    "alteration"
+  );
+
+
+  target.searchParams.set(
+    "submit",
+    "1"
+  );
+
+
+  window.location.href =
+    target.toString();
 
 }
 
 
-/*
-   Expose only this controlled page action because
-   register buttons are rendered dynamically.
-*/
-window.submitAlterationForApproval =
-  submitAlterationForApproval;
-
   /* =====================================================
-     ALTERATION REGISTER
+     RECORD SECTION
   ===================================================== */
 
   function ensureRecordsSection() {
@@ -1581,9 +1460,7 @@ window.submitAlterationForApproval =
       );
 
 
-    if (
-      section
-    ) {
+    if (section) {
 
       return section;
 
@@ -1600,20 +1477,41 @@ window.submitAlterationForApproval =
       "alterationRecordsSection";
 
 
-    section.className =
-      "workflow-section";
+    section.style.cssText =
+      `
+        margin-top:24px;
+        padding:20px;
+        border:1px solid #dbe3ed;
+        background:#ffffff;
+        border-radius:6px;
+      `;
 
 
-    const workflowSection =
+    const moduleGrid =
       document.querySelector(
-        ".workflow-section"
+        ".module-grid"
       );
 
 
-    workflowSection
-      ?.before(
+    if (moduleGrid) {
+
+      moduleGrid.after(
         section
       );
+
+    }
+
+    else {
+
+      document
+        .querySelector(
+          ".page-content"
+        )
+        ?.appendChild(
+          section
+        );
+
+    }
 
 
     return section;
@@ -1621,25 +1519,9 @@ window.submitAlterationForApproval =
   }
 
 
-  function statusLabel(
-    status
-  ) {
-
-    return String(
-      status || "DRAFT"
-    )
-      .replaceAll(
-        "_",
-        " "
-      );
-
-  }
-
-
   function renderRecords(
     records,
-    title =
-      "Alteration Register"
+    title = "Alteration Records"
   ) {
 
     const section =
@@ -1647,26 +1529,30 @@ window.submitAlterationForApproval =
 
 
     if (
-      !records.length
+      !Array.isArray(records) ||
+      records.length === 0
     ) {
 
-      section.innerHTML = `
+      section.innerHTML =
+        `
+          <div class="section-title">
 
-        <div class="section-title">
+            <h2>
+              ${escapeHtml(title)}
+            </h2>
 
-          <h2>
-            ${escapeHtml(
-              title
-            )}
-          </h2>
+          </div>
 
-          <p>
-            No alteration records available.
-          </p>
-
-        </div>
-
-      `;
+          <div
+            style="
+              padding:24px;
+              text-align:center;
+              color:#718294;
+            "
+          >
+            No alteration records found.
+          </div>
+        `;
 
       return;
 
@@ -1685,20 +1571,74 @@ window.submitAlterationForApproval =
 
 
             const baseVersion =
-              alterationState
-                .versions
-                .find(
-                  version =>
-                    version.id ===
-                    record.base_version_id
-                );
+              getVersion(
+                record.base_version_id
+              );
+
+
+            const versionLabel =
+              baseVersion
+                ?.version_label ||
+              (
+                baseVersion
+                  ?.version_number
+                  ? `V${baseVersion.version_number}`
+                  : "—"
+              );
+
+
+            const openUrl =
+              (
+                "station.html?id=" +
+                encodeURIComponent(
+                  record.station_id ||
+                  ""
+                ) +
+                "&alteration=" +
+                encodeURIComponent(
+                  record.id ||
+                  ""
+                ) +
+                "&mode=alteration"
+              );
+
+
+            const canEdit =
+              [
+                "DRAFT",
+                "RETURNED_FOR_CORRECTION"
+              ].includes(
+                record.status
+              );
+
+              const canSubmitDirectly =
+              record.status ===
+              "DRAFT";
+
+
+              const isReturned =
+              record.status ===
+              "RETURNED_FOR_CORRECTION";
+
+
+            const canOpen =
+              [
+                "DRAFT",
+                "RETURNED_FOR_CORRECTION",
+                "SUBMITTED",
+                "UNDER_REVIEW",
+                "APPROVED"
+              ].includes(
+                record.status
+              );
 
 
             return `
-
               <article
                 class="module-card"
-                style="margin-bottom:12px;"
+                style="
+                  margin-bottom:12px;
+                "
               >
 
                 <div class="card-content">
@@ -1739,21 +1679,12 @@ window.submitAlterationForApproval =
 
                     <br>
 
-                    Base:
+                    Base CTR:
                     ${escapeHtml(
-                      baseVersion
-                        ?.version_label ||
-                      (
-                        baseVersion
-                          ?.version_number
-
-                          ? `V${baseVersion.version_number}`
-
-                          : "—"
-                      )
+                      versionLabel
                     )}
 
-                    &nbsp; • &nbsp;
+                    <br>
 
                     Status:
                     ${escapeHtml(
@@ -1774,55 +1705,58 @@ window.submitAlterationForApproval =
                   </p>
 
 
-                 ${
-  [
-    "DRAFT",
-    "RETURNED_FOR_CORRECTION",
-    "SUBMITTED",
-    "UNDER_REVIEW",
-    "APPROVED"
-  ].includes(
-    record.status
-  )
+                  <div
+                    style="
+                      display:flex;
+                      gap:8px;
+                      flex-wrap:wrap;
+                      margin-top:12px;
+                    "
+                  >
 
-    ?
+                    ${
+                      canOpen
+                        ? `
+                            <a
+                              href="${escapeHtml(
+                                openUrl
+                              )}"
+                              class="secondary-action"
+                            >
+                          record.status ===
+                          "RETURNED_FOR_CORRECTION"
+                          ? "Open Correction"
+                         : canEdit
+                          ? "Open Alteration"
+                          : "View Alteration"
+                          }
+                            </a>
+                          `
+                        : ""
+                    }
 
-    `
-      <button
-        type="button"
-        onclick="
-          window.location.href=
-          'station.html?id=${encodeURIComponent(
-            record.station_id
-          )}&alteration=${encodeURIComponent(
+
+                   ${
+  canSubmitDirectly
+    ? `
+        <button
+          type="button"
+          class="submit-alteration-action"
+          data-alteration-id="${escapeHtml(
             record.id
-          )}&mode=alteration'
-        "
-      >
-
-        ${
-          record.status === "DRAFT"
-            ? "Open Alteration Draft"
-
-            : record.status ===
-              "RETURNED_FOR_CORRECTION"
-              ? "Open for Correction"
-
-              : "View Submitted Alteration"
-        }
-
-      </button>
-    `
-
-    :
-
-    ""
+          )}"
+        >
+          Submit for Approval
+        </button>
+      `
+    : ""
 }
+
+                  </div>
 
                 </div>
 
               </article>
-
             `;
 
           }
@@ -1830,79 +1764,337 @@ window.submitAlterationForApproval =
         .join("");
 
 
-    section.innerHTML = `
+    section.innerHTML =
+      `
+        <div class="section-title">
 
-      <div class="section-title">
+          <h2>
+            ${escapeHtml(title)}
+          </h2>
 
-        <h2>
-          ${escapeHtml(
-            title
-          )}
-        </h2>
+          <p>
+            Station-wise CTR alteration records.
+          </p>
 
-        <p>
-          Controlled station-wise CTR alteration records.
-        </p>
+        </div>
 
-      </div>
-
-
-      <div class="module-grid">
-
-        ${cards}
-
-      </div>
-
-    `;
+        <div class="module-grid">
+          ${cards}
+        </div>
+      `;
 
   }
 
 
-  function renderAlterationRecords() {
+  /* =====================================================
+     CARD COUNTS
+  ===================================================== */
 
-    renderRecords(
-      alterationState
-        .alterations
-        .slice(
-          0,
-          20
-        )
-    );
+  function updateCards() {
+
+    const approvedStations =
+      getApprovedStations();
+
+
+    const createButton =
+      getCardButton(
+        "Create CTR Alteration"
+      );
+
+
+    if (createButton) {
+
+      createButton.disabled =
+        approvedStations.length ===
+        0;
+
+
+      createButton.textContent =
+        approvedStations.length
+          ? "Create Alteration"
+          : "Available After Initial CTR";
+
+
+      /*
+         Do NOT assign openCreateDialog directly.
+
+         Browser would pass MouseEvent as first argument,
+         which could be mistaken for station id.
+      */
+
+      createButton.onclick =
+        approvedStations.length
+          ? function () {
+
+              openCreateDialog();
+
+            }
+          : null;
+
+    }
+
+
+    const submitted =
+      state.alterations.filter(
+        record =>
+          [
+            "SUBMITTED",
+            "UNDER_REVIEW",
+            "APPROVED"
+          ].includes(
+            record.status
+          )
+      );
+
+
+    const submittedButton =
+      getCardButton(
+        "Submitted Alterations"
+      );
+
+
+    if (submittedButton) {
+
+      submittedButton.disabled =
+        submitted.length ===
+        0;
+
+
+      submittedButton.textContent =
+        submitted.length
+          ? `View ${submitted.length} Request${submitted.length === 1 ? "" : "s"}`
+          : "No Requests Yet";
+
+
+      submittedButton.onclick =
+        submitted.length
+          ? () =>
+              renderRecords(
+                submitted,
+                "Submitted Alterations"
+              )
+          : null;
+
+    }
+
+
+    const returned =
+      state.alterations.filter(
+        record =>
+          record.status ===
+          "RETURNED_FOR_CORRECTION"
+      );
+
+
+    const returnedButton =
+      getCardButton(
+        "Returned for Correction"
+      );
+
+
+    if (returnedButton) {
+
+      returnedButton.disabled =
+        returned.length ===
+        0;
+
+
+      returnedButton.textContent =
+        returned.length
+          ? `View ${returned.length} Returned`
+          : "No Returned Requests";
+
+
+      returnedButton.onclick =
+        returned.length
+          ? () =>
+              renderRecords(
+                returned,
+                "Returned for Correction"
+              )
+          : null;
+
+    }
+
+
+    const finalized =
+      state.alterations.filter(
+        record =>
+          record.status ===
+          "FINALIZED"
+      );
+
+
+    const finalizedButton =
+      getCardButton(
+        "Finalized Alterations"
+      );
+
+
+    if (finalizedButton) {
+
+      finalizedButton.disabled =
+        finalized.length ===
+        0;
+
+
+      finalizedButton.textContent =
+        finalized.length
+          ? `View ${finalized.length} Finalized`
+          : "No Finalized Records";
+
+
+      finalizedButton.onclick =
+        finalized.length
+          ? () =>
+              renderRecords(
+                finalized,
+                "Finalized Alterations"
+              )
+          : null;
+
+    }
 
   }
 
 
-  function showFilteredRecords(
-    statuses
-  ) {
+  /* =====================================================
+     DYNAMIC BUTTON EVENTS
+  ===================================================== */
 
-    const records =
-      alterationState
-        .alterations
-        .filter(
-          record =>
-            statuses.includes(
-              record.status
-            )
+  document.addEventListener(
+    "click",
+    event => {
+
+      const button =
+        event.target.closest(
+          ".submit-alteration-action"
         );
 
 
-    renderRecords(
-      records,
-      "Filtered Alterations"
+      if (!button) {
+
+        return;
+
+      }
+
+
+      submitAlteration(
+        button.dataset.alterationId
+      );
+
+    }
+  );
+
+
+  /* =====================================================
+     OPEN CREATE DIALOG FROM STATION PAGE
+
+     Expected URL:
+
+     alterations.html?station=<station-id>&create=1
+  ===================================================== */
+
+  function openRequestedStationAlteration() {
+
+    const params =
+      new URLSearchParams(
+        window.location.search
+      );
+
+
+    const createRequested =
+      params.get(
+        "create"
+      ) === "1";
+
+
+    const requestedStationId =
+      params.get(
+        "station"
+      );
+
+
+    if (
+      !createRequested ||
+      !requestedStationId
+    ) {
+
+      return;
+
+    }
+
+
+    const requestedStation =
+      getStation(
+        requestedStationId
+      );
+
+
+    if (!requestedStation) {
+
+      showStatus(
+        "The selected station could not be found.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    const approvedVersion =
+      getLatestApprovedVersion(
+        requestedStationId
+      );
+
+
+    if (!approvedVersion) {
+
+      showStatus(
+        "The selected station does not have a current approved CTR available for alteration.",
+        "error"
+      );
+
+      return;
+
+    }
+
+
+    openCreateDialog(
+      requestedStationId
     );
 
 
-    document
-      .getElementById(
-        "alterationRecordsSection"
-      )
-      ?.scrollIntoView(
-        {
-          behavior:
-            "smooth"
-        }
+    /*
+       Remove one-time parameters after opening.
+
+       Refresh will therefore not reopen the dialog.
+    */
+
+    const cleanUrl =
+      new URL(
+        window.location.href
       );
+
+
+    cleanUrl.searchParams.delete(
+      "station"
+    );
+
+
+    cleanUrl.searchParams.delete(
+      "create"
+    );
+
+
+    window.history.replaceState(
+      {},
+      "",
+      cleanUrl.pathname +
+        cleanUrl.search +
+        cleanUrl.hash
+    );
 
   }
 
@@ -1911,10 +2103,11 @@ window.submitAlterationForApproval =
      INITIALIZE
   ===================================================== */
 
-  async function initializeAlterations() {
+  async function initialize() {
 
     if (
-      alterationState.started
+      state.started ||
+      state.loading
     ) {
 
       return;
@@ -1922,18 +2115,15 @@ window.submitAlterationForApproval =
     }
 
 
-    if (
-      window.ctrAccess &&
-      !window.ctrAccess.ready
-    ) {
-
-      return;
-
-    }
-
-
-    alterationState.started =
+    state.started =
       true;
+
+
+    state.loading =
+      true;
+
+
+    cleanupPage();
 
 
     showStatus(
@@ -1943,29 +2133,45 @@ window.submitAlterationForApproval =
 
     try {
 
-      await loadAlterationData();
+      await loadData();
 
 
       updateCards();
 
 
-      renderAlterationRecords();
+      renderRecords(
+        state.alterations.slice(
+          0,
+          30
+        ),
+        "Recent Alterations"
+      );
 
 
       hideStatus();
 
 
+      /*
+         If opened from Station → Modify CTR,
+         automatically open Create Alteration and
+         preselect the same station.
+      */
+
+      openRequestedStationAlteration();
+
+
       console.log(
         "CTR ALTERATIONS READY:",
         {
+
           approvedStations:
             getApprovedStations()
               .length,
 
-          alterations:
-            alterationState
-              .alterations
+          records:
+            state.alterations
               .length
+
         }
       );
 
@@ -1973,7 +2179,7 @@ window.submitAlterationForApproval =
 
     catch (error) {
 
-      alterationState.started =
+      state.started =
         false;
 
 
@@ -1984,10 +2190,17 @@ window.submitAlterationForApproval =
 
 
       showStatus(
-        error.message ||
+        error?.message ||
         "Unable to load CTR alterations.",
         "error"
       );
+
+    }
+
+    finally {
+
+      state.loading =
+        false;
 
     }
 
@@ -2000,7 +2213,7 @@ window.submitAlterationForApproval =
 
   window.addEventListener(
     "ctr-access-ready",
-    initializeAlterations
+    initialize
   );
 
 
@@ -2011,28 +2224,38 @@ window.submitAlterationForApproval =
 
     document.addEventListener(
       "DOMContentLoaded",
-      initializeAlterations
+      initialize
     );
 
   }
 
   else {
 
-    initializeAlterations();
+    initialize();
 
   }
 
 
   setTimeout(
-    initializeAlterations,
-    500
+    initialize,
+    700
   );
 
 
-  setTimeout(
-    initializeAlterations,
-    1200
-  );
+  window.reloadCtrAlterations =
+    async function () {
+
+      await loadData();
+
+
+      updateCards();
+
+
+      renderRecords(
+        state.alterations
+      );
+
+    };
 
 
 })();

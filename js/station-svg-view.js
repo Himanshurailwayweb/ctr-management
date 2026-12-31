@@ -1493,6 +1493,7 @@
      RACK SELECT
   ===================================================== */
 
+  let explicitRack=null;
   function populateRackSelector() {
 
     const select =
@@ -1512,29 +1513,14 @@
       getStationRacks();
 
 
-    if (
-      activeRackIndex >=
-      racks.length
-    ) {
-
-      activeRackIndex =
-        Math.max(
-          0,
-          racks.length - 1
-        );
-
-    }
-
-
+    // Keep values in source-index space for the legacy editor and connections.
+    const sorted=window.CTRSHEETS?.orderedRacks(racks)||racks;
+    const sourceIndex=new Map(racks.map((rack,i)=>[rack,i]));
+    const preferred=explicitRack && racks.find(rack=>rack.id===explicitRack);
+    activeRackIndex=sourceIndex.get(preferred||sorted[0])??0;
     select.replaceChildren();
-
-
-    racks.forEach(
-      function (
-        rack,
-        index
-      ) {
-
+    sorted.forEach(function(rack){
+        const index=sourceIndex.get(rack);
         const option =
           document.createElement(
             "option"
@@ -1907,7 +1893,7 @@
             Number(
               this.value
             ) || 0;
-
+          explicitRack=getStationRacks()[activeRackIndex]?.id || null;
 
           renderDrawing();
 
